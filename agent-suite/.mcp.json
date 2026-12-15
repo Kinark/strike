@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "strike": {
+      "command": "python3",
+      "args": ["-I", "${CLAUDE_PLUGIN_ROOT}/mcp/server.py"],
+      "env": {
+        "STRIKE_BROWSER": "${user_config.browser}",
+        "STRIKE_ACCOUNT_ID": "${user_config.account_id}",
+        "STRIKE_EXPECTED_EMAIL": "${user_config.expected_email}"
+      }
+    }
+  }
+}

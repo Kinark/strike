@@ -1,0 +1,31 @@
+{
+  "name": "strike",
+  "version": "2.0.0",
+  "description": "The full Stripe Dashboard API as an agent suite: 5,219 catalogued routes and gateway operations behind five verbs (find, look, call, keep, session) that page the surface in on demand. Sessions come from your own browser's Dashboard login (opened at the login page when needed, refreshed on expiry); read-only by default. MCP-first; a skill covers clients that don't speak MCP.",
+  "author": {"name": "strike project"},
+  "keywords": ["stripe", "api", "dashboard", "mcp", "graphql"],
+  "license": "MIT",
+  "network": {
+    "hosts": ["dashboard.stripe.com", "files.stripe.com"]
+  },
+  "userConfig": {
+    "browser": {
+      "type": "string",
+      "title": "Browser",
+      "description": "Where you are logged in to the Stripe Dashboard: auto (your default browser), firefox, safari, chrome, chromium, brave, edge, arc or vivaldi. Leave empty for auto.",
+      "required": false
+    },
+    "account_id": {
+      "type": "string",
+      "title": "Stripe account",
+      "description": "The acct_… id from your Dashboard's address bar. Leave empty: the first call finds it when your login has one account.",
+      "required": false
+    },
+    "expected_email": {
+      "type": "string",
+      "title": "Dashboard user email",
+      "description": "The user strike must be logged in as. Leave empty: the first login is remembered, and a login as anyone else is refused after that.",
+      "required": false
+    }
+  }
+}

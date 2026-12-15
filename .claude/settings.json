@@ -1,0 +1,6 @@
+{
+  "enabledPlugins": {
+    "typescript-lsp@claude-plugins-official": true,
+    "vectorlab-ui-ux-skills@anthropic-plugin-directory": false
+  }
+}

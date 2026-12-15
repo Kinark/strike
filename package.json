@@ -1,0 +1,21 @@
+{
+  "name": "strike",
+  "private": true,
+  "packageManager": "pnpm@12.28.0",
+  "scripts": {
+    "build": "python3 -I tools/build_portal.py && python3 -I tools/build_agent_suite.py && python3 -I tools/build_semantic.py && python3 -I tools/build_nav.py && python3 -I tools/build_links.py && pnpm -r run build",
+    "dev": "pnpm --filter @strike/portal dev",
+    "dev:panel": "pnpm --filter @strike/panel dev",
+    "test": "pnpm -r test",
+    "lint": "pnpm -r run lint",
+    "check": "pnpm -r run check"
+  },
+  "workspaces": [
+    "portal",
+    "panel",
+    "agent-suite"
+  ],
+  "devDependencies": {
+    "typescript": "^7.0.2"
+  }
+}

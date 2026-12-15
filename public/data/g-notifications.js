@@ -1,0 +1,1 @@
+window.PD["notifications"]=[{"m":"GET","p":"/notifications","g":"notifications","t":"other","k":"stripe.com: stripe.com marketing site","op":"","a":"no auth","cap":"seen 1/13","capN":1,"so":false,"ra":false,"gw":"","opt":[["remediate","str=true"]],"ret":[{"status":"200","shape":"{css: [any], html: str, js: [any]}","note":"Success"}],"ar":"account","rs":"notification"}];

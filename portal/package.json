@@ -1,0 +1,16 @@
+{
+  "name": "@strike/portal",
+  "private": true,
+  "description": "The portal: the full Stripe Dashboard API documentation site. Zero runtime dependencies by design.",
+  "scripts": {
+    "dev": "python3 -I scripts/dev_server.py",
+    "build": "node scripts/verify-static.mjs",
+    "test": "node --test static/tests/",
+    "lint": "eslint js",
+    "check": "pnpm test && pnpm lint"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "eslint": "^10.16.0"
+  }
+}

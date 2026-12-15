@@ -1,0 +1,1 @@
+window.PD["csp_report"]=[{"m":"POST","p":"/csp-report","g":"csp-report","t":"other","k":"q.stripe.com: browser CSP / COOP violation reports","op":"","a":"no auth","cap":"seen 4/13","capN":4,"so":false,"ra":false,"gw":"","ret":[{"status":"200","shape":"OK","note":""}],"ar":"internals","rs":"telemetry"}];

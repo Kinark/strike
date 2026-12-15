@@ -1,0 +1,118 @@
+/* responsive.css — the viewport ladder. Desktop first-class, phone usable:
+ * sidebar becomes a drawer, tables get room to scroll, header stays one bar.
+ * All breakpoints picked where the layout actually breaks, not round numbers. */
+
+/* the drawer toggle: hidden by default, shown by the phone media query below.
+ * This BASE rule must precede the media queries — same specificity, later
+ * wins, and a display:none after them would eat every override. */
+.nav-toggle { display: none; align-items: center; justify-content: center;
+  width: 28px; height: 28px; border: 1px solid var(--line); border-radius: var(--radius-s);
+  background: var(--surface); color: var(--muted); cursor: pointer; flex: none; }
+.nav-toggle:hover { color: var(--text); background: var(--surface-2); }
+
+/* ---- narrow desktop / small laptop: tighten the chrome ---- */
+@media (max-width: 1100px) {
+  .header-bar { padding: var(--sp-2) var(--sp-4); }
+  #sidebar { display: none; }
+  .layout { grid-template-columns: minmax(0, 1fr); }
+  .nav-toggle { display: inline-flex; }
+  .layout:not(.layout--full) .content-col { padding: 0 var(--sp-6) var(--sp-12); }
+  #main { padding: var(--sp-6) var(--sp-6) var(--sp-12); }
+}
+
+/* ---- tablet: collapse to single column; nav links shrink ---- */
+@media (max-width: 880px) {
+  .twocol { grid-template-columns: 1fr; }
+  .directory { grid-template-columns: minmax(0, 1fr); }
+  .row { grid-template-columns: 58px minmax(0, 1fr) auto; }
+  .row .row-kind { display: none; }
+  .row .prov-label { display: none; }
+  #main { padding: var(--sp-4) var(--sp-4) var(--sp-12); }
+  .layout:not(.layout--full) .content-col { padding: 0 var(--sp-4) var(--sp-12); }
+}
+
+/* ---- phone: one column, drawer nav, tap-first ---- */
+@media (max-width: 640px) {
+  :root { --header-h: 52px; }
+
+  .header-bar { flex-wrap: nowrap; overflow-x: visible; gap: var(--sp-2); padding: var(--sp-1) var(--sp-3); }
+  .brand { font-size: var(--fs-14); }
+
+  /* search collapses to a full-width bar under the header row */
+  .header-search { max-width: none; }
+
+  .header-link, .search-kbd { display: none; }
+  .header-search input { padding-top: 7px; padding-bottom: 7px; }
+
+  /* group tables scroll horizontally inside their frame; the path cell
+     (the identity of a row) stays pinned while the rest scrolls */
+  h1.ep-title { font-size: var(--fs-17); }
+  .ep-head { flex-wrap: wrap; }
+  .facts { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .facts dd { margin-bottom: var(--sp-2); }
+  .code-wrap pre.block { padding-right: var(--sp-3); padding-top: 44px; }
+  .facet--check { width: 100%; }
+
+  dialog { padding: var(--sp-4); }
+
+  #main { padding: var(--sp-3) var(--sp-3) var(--sp-12); }
+  .layout:not(.layout--full) .content-col { padding: 0 var(--sp-3) var(--sp-12); }
+
+  /* content is king: let long code blocks scroll, never the page sideways */
+  pre.block, .table-wrap { max-width: 100%; }
+}
+
+/* the drawer itself (hidden by default; only meaningful at phone width,
+ * but built generic — the sidebar-toggle button on desktop reuses it) */
+.nav-drawer {
+  position: fixed; inset: 0;
+  background: rgba(0, 0, 0, 0.4);
+  z-index: 90;
+  display: grid;
+  grid-template-columns: min(86vw, 340px) 1fr;
+  opacity: 0; visibility: hidden;
+  transition: opacity var(--t-med) var(--ease), visibility var(--t-med) var(--ease);
+}
+.nav-drawer[open] { opacity: 1; visibility: visible; }
+.nav-drawer .drawer-panel {
+  background: var(--surface);
+  border-right: 1px solid var(--line);
+  overflow-y: auto;
+  padding: var(--sp-4) 0 var(--sp-12);
+  transform: translateX(-100%);
+  transition: transform var(--t-med) var(--ease);
+}
+.nav-drawer[open] .drawer-panel { transform: translateX(0); }
+.nav-drawer .drawer-panel { padding-top: var(--sp-2); }
+
+/* desktop sidebar-toggle: base rule lives at the top of this file */
+
+/* tap targets: every clickable row is ≥40px tall on touch */
+@media (pointer: coarse) {
+  .row { padding-top: 12px; padding-bottom: 12px; }
+  .nav-item { min-height: 40px; }
+  .chips .chip { min-height: 40px; }
+  .seg button { padding: 6px var(--sp-3); font-size: var(--fs-12); }
+  .icon-btn { width: 40px; height: 40px; }
+  .nav-toggle { width: 40px; height: 40px; }
+  .switch { width: 44px; height: 26px; }
+  .switch::after { width: 18px; height: 18px; }
+  .switch[aria-checked="true"]::after { transform: translateX(18px); }
+  .kbd { display: none; }  /* no keyboard on touch; hide the hint */
+}
+
+@media (pointer: coarse) and (min-width: 641px) {
+  .kbd { display: none; }
+}
+
+/* print: documentation wants to print cleanly */
+@media print {
+  .header, #sidebar, .nav-drawer, #toast-slot, .skip-link { display: none !important; }
+  .layout { display: block; }
+  #main { padding: 0; }
+  body { background: #fff; color: #000; }
+  .card, .table-wrap { border-color: #ccc; }
+  pre.block { border: 0; background: #f4f4f4; }
+  .code-tools, .facets, .chips { display: none !important; }
+  a { color: inherit; }
+}

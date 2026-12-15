@@ -1,0 +1,1 @@
+window.PD["coop_report"]=[{"m":"POST","p":"/coop-report","g":"coop-report","t":"other","k":"q.stripe.com: browser CSP / COOP violation reports","op":"","a":"no auth","cap":"seen 3/13","capN":3,"so":false,"ra":false,"gw":"","opt":[["s","str # Secret; the captured value is not kept."]],"ret":[{"status":"200","shape":"Success","note":""}],"ar":"internals","rs":"telemetry"}];

@@ -1,0 +1,1 @@
+window.PD["login"]=[{"m":"GET","p":"/login","g":"login","t":"other","k":"Dashboard page (HTML navigation, not a JSON API)","op":"","a":"cookie","cap":"seen 1/13","capN":1,"so":false,"ra":false,"gw":"","opt":[["redirect","str # Other observed values (free text, identifiers or long lists) not kept."]],"ret":[{"status":"200","shape":"Success","note":""}],"ar":"team","rs":"other"}];

@@ -1,0 +1,54 @@
+# strike — what git must never take in.
+#
+# This repo is published: anything committed is public, history included.
+# The scrub gate (tools/gate.py) proves the *derived* data is clean; this file
+# keeps the *private inputs* and per-user state out of the index altogether.
+# After editing it, this must print nothing (no tracked file is ignored):
+#   git ls-files -ci --exclude-standard
+
+# ── Private input ───────────────────────────────────────────────────────────
+# The foundation: the account id, personal emails, user ids, the off-limits
+# SRC account. No trailing slash, so a symlink to it is ignored too.
+/foundation-resources
+
+# ── Per-user config and state (real account ids, emails) ────────────────────
+# agent-suite/local/ and panel/local/: config.json, memory.json, details.json
+# and their .lock/.tmp/.corrupt siblings. Any directory named local/ is private.
+local/
+# A session file holds a live key, a csrf token and cookies. It lives in /tmp
+# by default; this catches one a session.dir setting writes into the tree.
+*_sess.json
+# Credentials of any other kind.
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+# Claude Code: personal settings, and agent worktrees (full checkouts).
+.claude/settings.local.json
+.claude/worktrees/
+
+# ── Generated, never committed ──────────────────────────────────────────────
+# (public/ and agent-suite/data/ ARE committed: pnpm build makes them
+# byte-identically from the foundation.)
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+node_modules/
+.eslintcache
+*.tsbuildinfo
+coverage/
+.coverage
+*.log
+*.tmp
+
+# ── Editors and the OS ──────────────────────────────────────────────────────
+.DS_Store
+._*
+.idea/
+*.swp
+*~

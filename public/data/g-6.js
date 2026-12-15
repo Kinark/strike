@@ -1,0 +1,1 @@
+window.PD["6"]=[{"m":"POST","p":"/6","g":"6","t":"other","k":"m.stripe.com: Stripe.js fraud-signal telemetry","op":"","a":"no auth","cap":"seen 8/13","capN":8,"so":false,"ra":false,"gw":"","ret":[{"status":"200","shape":"OK","note":""}],"err":[["999","Unknown"]],"ar":"internals","rs":"telemetry"}];

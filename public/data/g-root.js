@@ -1,0 +1,1 @@
+window.PD["root"]=[{"m":"GET","p":"/","g":"root","t":"other","k":"Dashboard page (HTML navigation, not a JSON API)","op":"","a":"cookie","cap":"seen 1/13","capN":1,"so":false,"ra":false,"gw":"","ret":[{"status":"200","shape":"Success","note":""}],"ar":"internals","rs":"other"}];

@@ -1,0 +1,12 @@
+{
+  "name": "strike",
+  "owner": { "name": "strike project" },
+  "description": "The full Stripe Dashboard API as an agent suite — 5,219 catalogued routes and gateway operations, automatic session handling, read-only by default.",
+  "plugins": [
+    {
+      "name": "strike",
+      "source": "./agent-suite",
+      "description": "The full Stripe Dashboard API as an agent suite: 5,219 catalogued routes and gateway operations with automatic session handling (fetch, refresh on 401, login wall). MCP server + skill; read-only by default."
+    }
+  ]
+}

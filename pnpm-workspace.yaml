@@ -1,0 +1,7 @@
+packages:
+  # goal 1: the portal's frontend tooling (the site itself is zero-dependency)
+  - portal
+  # goal 3: the panel's frontend tooling (the app itself is zero-dependency)
+  - panel
+  # goal 2: the agent suite (Python, stdlib only; hooks for the workspace)
+  - agent-suite

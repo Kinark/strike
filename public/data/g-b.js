@@ -1,0 +1,1 @@
+window.PD["b"]=[{"m":"GET","p":"/b/{account}/settings/communication-preferences","g":"b","t":"other","k":"Dashboard page (HTML navigation, not a JSON API)","op":"","a":"cookie","cap":"seen 1/13","capN":1,"so":false,"ra":false,"gw":"","req":[["account","str # Stripe account ID. Observed: <ACCOUNT_ID>"]],"err":[["302","Found"]],"ar":"account","rs":"other"}];

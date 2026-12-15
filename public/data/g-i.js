@@ -1,0 +1,1 @@
+window.PD["i"]=[{"m":"GET","p":"/i/demo/demo","g":"i","t":"other","k":"invoice.stripe.com: third-party endpoint","op":"","a":"no auth","cap":"seen 1/13","capN":1,"so":false,"ra":false,"gw":"","ret":[{"status":"200","shape":"Success","note":""}],"ar":"internals","rs":"other"}];

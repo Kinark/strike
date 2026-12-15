@@ -1,0 +1,1 @@
+window.PD["v3"]=[{"m":"GET","p":"/v3","g":"v3","t":"other","k":"js.stripe.com: Stripe.js","op":"","a":"no auth","cap":"seen 3/13","capN":3,"so":false,"ra":false,"gw":"","opt":[["if-modified-since","str # Other observed values (free text, identifiers or long lists) not kept."],["if-none-match","str"]],"err":[["304","Not Modified"]],"ar":"internals","rs":"other"}];
