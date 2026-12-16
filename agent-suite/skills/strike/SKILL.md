@@ -183,9 +183,10 @@ python3 -I agent-suite/mcp/server.py   # JSON-RPC 2.0 over stdio, stdlib only, n
 ```
 
 Five tools: `find`, `look`, `call`, `keep`, `session`. Claude Code users install
-the plugin once: `claude plugin marketplace add <this-repo>` then
-`claude plugin install strike@strike` (per-session dev load:
-`claude --plugin-dir ./agent-suite`).
+the plugin once: `claude plugin marketplace add Kinark/strike` then
+`claude plugin install strike@strike`. Developing against a checkout instead:
+`claude plugin marketplace add <repo>` loads it in place, and
+`claude --plugin-dir ./agent-suite` is the per-session dev load.
 
 ### No MCP: the same verbs as a CLI
 

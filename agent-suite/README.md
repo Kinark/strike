@@ -87,14 +87,16 @@ credentials. They are never printed, logged or returned by any tool.
   `python3 -I agent-suite/mcp/server.py` (stdio, JSON-RPC 2.0, stdlib only —
   no SDK, no dependencies). Five tools: `find`, `look`, `call`, `keep`,
   `session` (see "Getting around" below).
-- **Claude Code plugin**: one-time install from this repo's local marketplace —
-  `claude plugin marketplace add <this-repo>` then
-  `claude plugin install strike@strike`. The plugin loads in
-  place from this tree: rebuilds (`pnpm build`) propagate at the next session
-  start, no reinstall. Per-session dev load:
-  `claude --plugin-dir ./agent-suite`. The plugin ships the
-  MCP server plus the skill (which also covers non-MCP clients through the
-  CLI).
+- **Claude Code plugin**: `claude plugin marketplace add Kinark/strike` then
+  `claude plugin install strike@strike`. That installs a **copy** of this
+  folder alone (tracked files only, no `local/`) — updates come via
+  `claude plugin update strike@strike` after the marketplace refreshes, and
+  rebuilds do not propagate until then. Developing against this tree instead:
+  `claude plugin marketplace add <this-repo>` runs the plugin **in place**
+  (rebuilds propagate at the next session start, no reinstall), and
+  `claude --plugin-dir ./agent-suite` is the per-session dev load. The plugin
+  ships the MCP server plus the skill (which also covers non-MCP clients
+  through the CLI).
 - **No MCP at all**: the skill (`skills/strike/SKILL.md`) teaches the
   CLI, which is the same five verbs — `cli.py find "why are payouts paused"`,
   `cli.py call "GET /v1/account"`, `cli.py look "r1.capabilities"` — on the

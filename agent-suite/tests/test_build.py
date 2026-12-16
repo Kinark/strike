@@ -148,6 +148,20 @@ def main() -> int:
     check("plugin manifest", (SUITE / ".claude-plugin" / "plugin.json").exists())
     check("mcp declaration", (SUITE / ".mcp.json").exists())
     check("skill present", (SUITE / "skills" / "strike" / "SKILL.md").exists())
+    # the GitHub flow installs from the repo-root marketplace; pin it so it
+    # cannot rot silently (an empty or retargeted marketplace.json would
+    # install nothing, and the strict validator alone would catch it late)
+    mkt_p = REPO / ".claude-plugin" / "marketplace.json"
+    if mkt_p.exists():
+        mkt = json.loads(mkt_p.read_text(encoding="utf-8"))
+        entries = mkt.get("plugins", []) if isinstance(mkt, dict) else []
+        check("root marketplace pins the suite", isinstance(mkt, dict)
+              and mkt.get("name") == "strike" and len(entries) == 1
+              and entries[0].get("name") == "strike"
+              and entries[0].get("source") == "./agent-suite")
+    else:
+        check("root marketplace pins the suite", False,
+              "missing .claude-plugin/marketplace.json")
     # an installed plugin is a copy of this folder alone: it carries the license
     for name in ("LICENSE", "THIRD_PARTY_NOTICES.md"):
         mine, root = SUITE / name, REPO / name

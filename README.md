@@ -83,13 +83,19 @@ open http://127.0.0.1:8766.
 **In Claude Code**, install the plugin from this repository:
 
 ```sh
-claude plugin marketplace add /path/to/strike
+claude plugin marketplace add Kinark/strike
 claude plugin install strike@strike
 ```
 
-The plugin runs in place from this folder, and its MCP server needs no configuration.
-Its optional settings (browser, Stripe account, expected Dashboard email) can be
-changed under `/config`.
+That installs the `agent-suite` folder alone — the repo's other workspaces (portal,
+panel) are not part of the plugin. The MCP server needs no configuration.
+`claude plugin update strike@strike` brings in a newer version after the
+marketplace refreshes (new session to apply). Its optional settings (browser,
+Stripe account, expected Dashboard email) can be changed under `/config`.
+
+Installing from a clone of this repository instead (`claude plugin marketplace
+add <repo>`) runs the plugin **in place** from that tree: `pnpm build` rebuilds
+propagate at the next session start, no reinstall.
 
 **In any other MCP client** (Claude Desktop, Cursor, …), add a stdio server:
 

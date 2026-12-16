@@ -236,7 +236,18 @@ Design requirements already decided by the brief:
   "A running server keeps the catalog it booted with"). A snapshot copy does land in
   `~/.claude/plugins/cache/strike/` (21 MB on 2026-12-14, including a copy of
   `local/config.json` — the real id rides along there; cache is user-only under `~/.claude`,
-  but know it exists, and `rm -rf` the cache dir on uninstall). Per-session dev load:
+  but know it exists, and `rm -rf` the cache dir on uninstall). **GitHub flow** (2026-12-16,
+  the repo is public at `Kinark/strike`): `claude plugin marketplace add Kinark/strike` +
+  `claude plugin install strike@strike` installs a **copy** of `agent-suite` alone (tracked
+  files only — `local/` is gitignored, so unlike the local-marketplace snapshot the copy has
+  **no** config) into the versioned cache dir; `claude plugin update strike@strike` refreshes
+  it after the marketplace refreshes. The installed copy resolves config/state to
+  `$CLAUDE_PLUGIN_DATA` (`~/.claude/plugins/data/strike-strike/`), so `local/config.json` +
+  `local/memory.json` must be copied there (0600) for `allow_writes`, the pinned browser and
+  the journal to survive an install; the repo-run CLI keeps reading `agent-suite/local`, so
+  the two journals diverge — re-sync when switching between repo and installed copies.
+  `test_build` pins the root marketplace (name `strike`, one plugin, source `./agent-suite`).
+  Per-session dev load:
   `claude --plugin-dir ./agent-suite`. `local/` stays the one place a real id lives *in the
   repo*. Package `@strike/agent-suite` in the pnpm workspace (`test`/`build` hooks run the
   Python suites).
