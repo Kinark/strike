@@ -1826,10 +1826,13 @@ Ordered. Each one says what is decided and what is not.
    so `verification[document][front]` and the rest have no form field and no link.
    Merging published params into these lap records is the same move `POST /v1/files`
    got, but for routes the lap already describes in part, so decide the merge rule first.
-8. **Before publishing** — Igor's calls, not code: whether publishing the Dashboard's
-   internal route map fits Stripe's terms (a license does not answer that); the
-   `LICENSE` copyright line ("the strike authors" until he names himself); the commit
-   author name the gate flags (see "A fresh history").
+8. **Before publishing** — published 2026-12-16 at github.com/Kinark/strike (public),
+   by Igor's order: the terms question was his call and he made it. Pre-push checks, all
+   green: the gate over every tracked file and every commit message (the only message
+   hits are the `Co-Authored-By` trailers), no `local/` or foundation file tracked, the
+   fresh GitHub clone gates clean. Still his call, left as-is: the `LICENSE` copyright
+   line ("the strike authors") and the commit author name the gate flags (see "A fresh
+   history").
 
 ## Conventions
 
