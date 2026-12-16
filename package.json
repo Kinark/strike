@@ -1,6 +1,7 @@
 {
   "name": "strike",
   "private": true,
+  "license": "MIT",
   "packageManager": "pnpm@12.28.0",
   "scripts": {
     "build": "python3 -I tools/build_portal.py && python3 -I tools/build_agent_suite.py && python3 -I tools/build_semantic.py && python3 -I tools/build_nav.py && python3 -I tools/build_links.py && pnpm -r run build",

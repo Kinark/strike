@@ -148,6 +148,14 @@ def main() -> int:
     check("plugin manifest", (SUITE / ".claude-plugin" / "plugin.json").exists())
     check("mcp declaration", (SUITE / ".mcp.json").exists())
     check("skill present", (SUITE / "skills" / "strike" / "SKILL.md").exists())
+    # an installed plugin is a copy of this folder alone: it carries the license
+    for name in ("LICENSE", "THIRD_PARTY_NOTICES.md"):
+        mine, root = SUITE / name, REPO / name
+        same = mine.exists() and root.exists() and mine.read_bytes() == root.read_bytes()
+        check(f"plugin ships {name}", same, "" if same else "missing or differs from the repo's")
+    manifest = json.loads((SUITE / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
+    check("plugin license matches LICENSE", manifest.get("license") == "MIT"
+          and (REPO / "LICENSE").read_text(encoding="utf-8").startswith("MIT License"))
 
     # 4. the scrub gate over suite data
     hits = bp.gate(str(data))

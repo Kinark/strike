@@ -198,6 +198,10 @@ tools/        the foundation→public transform: parse, scrub, emit; the scrub g
 public/       generated, scrubbed data the portal and suite read (checked in, reproducibly built)
 ```
 
+At the root: `README.md` (the public front door, for people who have never seen the
+project), `LICENSE` (MIT) and `THIRD_PARTY_NOTICES.md` (Stripe's OpenAPI notice). Each
+deliverable keeps its own README for its internals.
+
 Design requirements already decided by the brief:
 
 - **Portal**: every operation/route/path in the foundation, interactive, best-in-class. Show
@@ -1077,7 +1081,8 @@ findings are parked, unfixed, at the end of this section). No live Stripe call w
   in the hash blanks the page. The skip link goes to the overview. A sidebar rebuild drops
   focus. Loads overlap. An outside link triggers reads. Closing the review keeps its token.
 - **For Igor**:
-  - The repo has no root README and no LICENSE, though `plugin.json` says MIT.
+  - The repo has no root README and no LICENSE, though `plugin.json` says MIT. Both
+    added 2026-12-15; see "README and license" below.
   - `bun.lock` files sit beside the pnpm lockfile at the root and in `portal/`.
 
 ### Agent's-chair audit, 2026-12-15 — decisions of record
@@ -1449,6 +1454,51 @@ I proposed three changes and Igor said "do the 3 of them".
   - **Not verified live**: reading a Chromium store, auto end to end on Igor's Mac (it
     would ask Vivaldi's Keychain), any Gecko fork or Opera installed for real, Linux.
 
+### README and license, 2026-12-15 — decisions of record
+
+**README.** Igor: "Write a nice and well explained README.md". The root `README.md` is
+written for someone who has never seen the project, in this order: what it is and why
+(Stripe publishes about 700 operations; the Dashboard calls 5,219 routes), an
+"Unofficial" notice, the three deliverables and their one engine, the numbers, the
+quick start (portal from disk; the plugin, other MCP clients, the CLI; what the first
+call does), the five verbs with a real `find`, the transports and auth matrix with the
+sandbox trap, safety, where the data comes from, the scrub, the layout, development,
+limits, license.
+- Every number in it is read from the build output (`public/data/manifest.js`,
+  `agent-suite/data/index.json`), not from memory.
+- Checking each claim against this file caught three overstatements in the draft,
+  which were fixed: the probe census also sent writes (form refire, cleanup), so it is
+  not called read-only; Stripe's own secret values (API keys in an answer) are kept in
+  stored answers and shown redacted, unlike session credentials, which never appear;
+  4,855 routes "do not match a published operation exactly" rather than "are not in the
+  published API".
+- **Python 3.9 is the floor, measured**: all seven suite test files (373) and
+  `test_build.py` pass under macOS's stock `/usr/bin/python3` 3.9.6, and the CLI runs on
+  it. The README states 3.9+.
+- Its internal links and anchors resolve (checked by script), the scrub gate is clean on
+  it, and its documented commands (`tools/gate.py public agent-suite/data`, the `find`
+  example) run as written.
+- When a change alters something the README states (counts, browsers, verbs, safety
+  rules, setup), update it in the same change, like this file.
+
+**License.** Igor: "do whatever with the license". **MIT** (`LICENSE`), because `plugin.json`
+already declared it and the published spec the data draws on is MIT too. The
+copyright line says "the strike authors": committed files name no person (the
+de-personalization rule), and the owner can put his name there himself.
+- `THIRD_PARTY_NOTICES.md` carries Stripe's MIT notice for its OpenAPI spec (fetched
+  from `stripe/openapi` 2026-12-15), as MIT requires for copies of substantial
+  portions. The generated data takes paths, parameter names, types, enums, servers,
+  deprecation markers and event names from it. The notice also says "Stripe" is
+  Stripe's trademark, used only descriptively.
+- The plugin installs from `agent-suite/` alone (a copy lands in Claude Code's plugin
+  cache), so `agent-suite/` carries identical copies of both files. `test_build.py`
+  fails if they are missing, differ from the root ones, or if `plugin.json` stops
+  saying MIT.
+- Not covered: whether publishing the Dashboard's internal route map is consistent
+  with Stripe's terms is a separate question from copyright, and no license answers
+  it. The README's "Unofficial" notice says to use strike only on accounts the user is
+  entitled to operate.
+
 ## Next tasks
 
 Ordered. Each one says what is decided and what is not.
@@ -1481,7 +1531,9 @@ Ordered. Each one says what is decided and what is not.
    scan has been run per area but not start to finish; account switching is built and
    test-covered but only one account has been configured live; only Chrome was driven
    (Firefox, Safari and a screen-reader pass are still to do); the Safari cookie reader is
-   exercised by the suite, not by the panel.
+   exercised by the suite, not by the panel. `panel/README.md` still says
+   `session.browser` is "`firefox` or `safari`"; since "Which browser" it is `auto` or
+   any browser's name. Left as it was because Igor parked the panel.
 5. **Left on the account from the 2026-12-12 incident** (unchanged, all awaiting Igor's
    per-item go-ahead): see the last bullet of Goal 1.
 6. ~~The transport resends writes~~ — done 2026-12-14 on Igor's go-ahead: every write
@@ -1491,11 +1543,17 @@ Ordered. Each one says what is decided and what is not.
    so `verification[document][front]` and the rest have no form field and no link.
    Merging published params into these lap records is the same move `POST /v1/files`
    got, but for routes the lap already describes in part, so decide the merge rule first.
+8. **Before publishing** — Igor's calls, not code: whether publishing the Dashboard's
+   internal route map fits Stripe's terms (a license does not answer that); the
+   `LICENSE` copyright line ("the strike authors" until he names himself); the commit
+   author name the gate flags (see "A fresh history").
 
 ## Conventions
 
 - macOS, zsh. Python 3 with `python3 -I` for anything touching the foundation (it lives beside
-  `__pycache__`s; never run interpreters from inside a data directory).
+  `__pycache__`s; never run interpreters from inside a data directory). Shipped Python
+  (the engine, MCP server, CLI, panel server) must run on 3.9, macOS's stock
+  `/usr/bin/python3` (measured 2026-12-15): no syntax or stdlib newer than that.
 - **pnpm workspace** (since 2026-12-12): root `package.json` + `pnpm-workspace.yaml`, one
   package per deliverable that has tooling (`@strike/portal`,
   `@strike/panel`, `@strike/agent-suite` — the suite's hooks run its
