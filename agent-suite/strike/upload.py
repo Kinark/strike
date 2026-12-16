@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import mimetypes
 import os
+import re
 import secrets
 import stat
 from dataclasses import dataclass, field
@@ -82,15 +83,37 @@ def load(part: str, path: str) -> Upload:
             chunks.append(b)
     finally:
         os.close(fd)
-    data = b"".join(chunks)
+    return _made(part, p, os.path.basename(p), b"".join(chunks))
+
+
+# A name a browser hands over is the user's file name, not a path we trust:
+# keep its last segment, drop control characters, cap its length.
+_NAME_BAD = re.compile(r"[\x00-\x1f\x7f]")
+
+
+def from_bytes(part: str, filename: str, data: bytes) -> Upload:
+    """An upload whose bytes arrived over the wire (the panel's file picker)
+    instead of from a path: the same checks, the same digest, the same record."""
+    if not isinstance(data, (bytes, bytearray)):
+        raise UploadError(f"file part {part!r}: no file bytes")
+    if len(data) > MAX_BYTES:
+        raise UploadError(f"file part {part!r}: the file is {len(data)} bytes; the panel "
+                          f"sends at most {MAX_BYTES} in one part")
+    name = _NAME_BAD.sub("", str(filename or "")).replace("\\", "/").rsplit("/", 1)[-1]
+    name = name.strip()[:200] or "upload"
+    if name in (".", ".."):
+        name = "upload"
+    return _made(part, f"(picked in the panel) {name}", name, bytes(data))
+
+
+def _made(part: str, where: str, name: str, data: bytes) -> Upload:
     if not data:
-        raise UploadError(f"file part {part!r}: {p} is empty")
-    name = os.path.basename(p)
+        raise UploadError(f"file part {part!r}: {where} is empty")
     ctype = _TYPES.guess_type(name, strict=False)[0]
     if not ctype:
         ctype = next((t for magic, t in _SNIFF if data.startswith(magic)),
                      "application/octet-stream")
-    return Upload(part=part, path=p, filename=name, ctype=ctype, size=len(data),
+    return Upload(part=part, path=where, filename=name, ctype=ctype, size=len(data),
                   sha256=hashlib.sha256(data).hexdigest(), data=data)
 
 

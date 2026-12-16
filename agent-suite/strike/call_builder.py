@@ -12,7 +12,9 @@ user's arguments → the exact wire request, with every safety rule of the house
     one of which deleted our own IAM token. Mutations are *defused* instead:
     the operation signature is kept, the selection set replaced by
     `{ __typename }` — the gateway's validation error names the required
-    variables, and nothing resolves, nothing executes.
+    variables, and nothing resolves, nothing executes. The one exception is
+    `verified.py`: a mutation listed there, after a preview and a confirm
+    through the engine's write path, sends its own hand-checked document.
   * v2Context: when a captured document declares $v2Context and the caller
     didn't supply one, the configured account is injected with liveMode
     FORCE_LIVE; `<ACCOUNT_ID>` placeholders in variables are substituted with
@@ -36,6 +38,7 @@ from urllib.parse import quote
 from . import catalog as cat_mod
 from . import forms
 from . import upload as upload_mod
+from . import verified as verified_mod
 from .transport import BASE, Refused, gql_writes
 
 PLACEHOLDER_RE = re.compile(r"\{([A-Za-z0-9_]+)\}")
@@ -46,7 +49,9 @@ SENSITIVE_HEADERS = ("Authorization", "Cookie", "Session-Key", "x-stripe-csrf-to
 
 
 def redact(headers: dict) -> dict:
-    return {k: ("<redacted>" if k in SENSITIVE_HEADERS else v)
+    # the gateway's `Authorization: STRIPE-V2-SIG` is a literal, not a secret,
+    # and the one header a reader must see (Bearer there answers the sandbox)
+    return {k: ("<redacted>" if k in SENSITIVE_HEADERS and v != "STRIPE-V2-SIG" else v)
             for k, v in headers.items()}
 
 
@@ -158,12 +163,15 @@ class CallBuilder:
     def build(self, key: str, args: dict | None = None, variables: dict | None = None,
               document: str | None = None, dry_run: bool = False,
               confirm: bool = False, files: dict | None = None,
-              headers: dict | None = None, background: bool = False) -> dict:
+              headers: dict | None = None, background: bool = False,
+              verified: bool = False) -> dict:
         """Route key + arguments → the wire request, and (unless dry_run) its
         execution. Returns the transport result plus a 'request' preview block
         (secrets redacted). `files` ({part: path or Upload}) only for a
         multipart route; `headers` are laid over the transport's recipe (and
-        shown in the preview); `background` marks a scan's read."""
+        shown in the preview); `background` marks a scan's read. `verified`
+        sends a listed gateway mutation's own document (`verified.py`; the
+        engine's write path asks for it) instead of the defused one."""
         args = dict(args or {})
         # per call, never on self: one builder serves many threads
         wire = {k: v for k, v in (("headers", dict(headers or {})),
@@ -174,7 +182,7 @@ class CallBuilder:
             raise Refused(f"{rec['id']} takes no file parts; files go to POST /v1/files, "
                           "and the file_… id it returns goes where a route wants a file")
         if rec["t"] == "gateway":
-            return self._gateway(rec, args, variables, document, dry_run, wire)
+            return self._gateway(rec, args, variables, document, dry_run, wire, verified)
         if rec.get("enc") == "multipart":
             return self._multipart(rec, args, load_files(files), dry_run, wire)
         return self._rest(rec, args, dry_run, wire)
@@ -182,7 +190,8 @@ class CallBuilder:
     # -- gateway ------------------------------------------------------------
 
     def _gateway(self, rec: dict, args: dict, variables: dict | None,
-                 document: str | None, dry_run: bool, wire: dict) -> dict:
+                 document: str | None, dry_run: bool, wire: dict,
+                 verified: bool = False) -> dict:
         opname = rec["gwop"] or ""
         full = self.cat.full(rec["id"])
         ex = full.get("example")
@@ -196,7 +205,22 @@ class CallBuilder:
             exj = None
 
         is_mutation = bool(rec.get("w"))
-        if document is not None:
+        listed = verified_mod.of(rec["id"]) if is_mutation and verified else None
+        if verified and is_mutation and not listed:
+            raise Refused(f"{rec['id']} is not on the verified list; it is only ever "
+                          "sent defused")
+        if listed and document is not None:
+            raise Refused(f"{rec['id']}: a verified mutation sends its own listed "
+                          "document, never one supplied with the call")
+        if listed:
+            try:
+                variables = verified_mod.check(listed, variables)
+            except verified_mod.Invalid as e:
+                raise Refused(f"{rec['id']}: {e}") from e
+            q = listed.document
+            src = "verified"
+            exj = None                  # nothing from the capture rides along
+        elif document is not None:
             # an explicit document is only ever forwarded for QUERIES
             if is_mutation:
                 raise Refused("gateway mutations are never sent a document, even "
@@ -241,16 +265,21 @@ class CallBuilder:
                 vars_out[k] = nv
 
         body = {"operationName": opname, "query": q, "variables": vars_out}
+        if listed and set(vars_out) - set(verified_mod.declared(q)):
+            raise Refused(f"{rec['id']}: would send variables its document does not "
+                          "declare")
         preview = {
             "method": "POST",
             "url": BASE + rec["p"],
+            "headers": self._preview_headers("gateway", wire, opname or None),
             "operation": opname or None,
             "documentSource": src,
             "document": q if len(q) <= 2000 else q[:2000] + "…",
             "variables": vars_out,
         }
         if dry_run:
-            return {"dry_run": True, "request": preview}
+            # `body`: the exact wire body, what a confirm arms the interlock for
+            return {"dry_run": True, "request": preview, "body": body}
         res = self.t.call("POST", rec["p"], "gateway", body=body,
                           opname=opname or None, form=False, **wire)
         res["request"] = preview
@@ -315,6 +344,6 @@ class CallBuilder:
         res["request"] = preview
         return res
 
-    def _preview_headers(self, cls: str, wire: dict) -> dict:
-        return redact({**self.t._headers(cls, self.t._sess(), None),
+    def _preview_headers(self, cls: str, wire: dict, opname: str | None = None) -> dict:
+        return redact({**self.t._headers(cls, self.t._sess(), opname),
                        **wire.get("headers", {})})

@@ -4,7 +4,7 @@
   "description": "Goal 2: the agent suite — MCP server + skill + CLI over the full Stripe Dashboard API surface. Python, stdlib only; this package exists for the workspace's test/build hooks.",
   "scripts": {
     "build": "python3 -I tests/test_build.py",
-    "test": "python3 -I tests/test_suite.py && python3 -I tests/test_nav.py && python3 -I tests/test_account.py && python3 -I tests/test_many.py && python3 -I tests/test_fix.py && python3 -I tests/test_agent.py && python3 -I tests/test_login.py",
+    "test": "python3 -I tests/test_suite.py && python3 -I tests/test_nav.py && python3 -I tests/test_account.py && python3 -I tests/test_many.py && python3 -I tests/test_fix.py && python3 -I tests/test_agent.py && python3 -I tests/test_login.py && python3 -I tests/test_verified.py",
     "check": "pnpm test && pnpm build"
   }
 }

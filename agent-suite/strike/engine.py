@@ -12,15 +12,17 @@ What it adds on top of the transport:
     a preview's one-time token AND that the request rebuilt at confirm time is
     identical to the one previewed; then it arms the transport's interlock for
     exactly that request (file digests included) and sends it once;
-  * scans in the background lane of the request clock, so an interactive read
-    never waits behind one.
+  * scans in the background lane of the request clock, three reads in flight
+    (the pacer's rate), so an interactive read never waits behind one.
 
 Wire calls run outside the engine's lock (the session manager, the clock and
 the interlock are thread-safe); the lock guards the store and the pending
 previews.
 
-Gateway mutations are shown in full and never sent from here: the standing rule
-of the 2026-12-12 replay incident is kept, not worked around.
+Gateway mutations are shown in full and never sent from here — the standing
+rule of the 2026-12-12 replay incident — except the few on the hand-checked
+list in `verified.py`, which take the same preview → token → confirm path as
+REST, with the interlock armed for their exact document and variables.
 """
 from __future__ import annotations
 
@@ -34,9 +36,10 @@ import time
 
 from . import call_builder as cb_mod
 from . import catalog as cat_mod
-from . import forms, signals, tree as tree_mod
+from . import forms, health, signals, standing as standing_mod, tree as tree_mod
 from . import session as sess_mod
 from . import transport as tr_mod
+from . import verified as verified_mod
 
 Refused = tr_mod.Refused
 SessionError = sess_mod.SessionError
@@ -50,6 +53,7 @@ MAX_CHANGES = 400
 MAX_DIFF_ROWS = 120
 MAX_FLAT = 6000
 SCAN_SKIP_FRESH_S = 180
+SCAN_WORKERS = 3           # the transport's pacer holds 3 rps; more would only queue
 
 
 class Forbidden(Exception):
@@ -363,13 +367,37 @@ class Engine:
     # -- attention ---------------------------------------------------------------
 
     def attention(self) -> dict:
+        """Every finding of every stored answer, most serious first. The same
+        finding read from several answers (three payout lists naming the same
+        failed payouts) is one row, led by the answer naming the most objects;
+        the others ride on it as `also` [route id, args] — the fold the agents'
+        `look "attention"` uses (health.folded)."""
+        with self.lock:
+            entries = list(self.entries.values())
         rows = []
-        for e in self.entries.values():
+        for e in entries:
             for s in e["signals"]:
                 rows.append(dict(s, key=e["key"], id=e["id"], args=e["args"], at=e["at"]))
-        rows.sort(key=lambda r: (signals.ORDER[r["sev"]], r["id"]))
+        rows.sort(key=lambda r: (signals.ORDER[r["sev"]], r["id"], r["key"], r["label"]))
+        rows, folded = health.folded(rows, addr=lambda r: [r["id"], r["args"]])
         counts = {sev: sum(1 for r in rows if r["sev"] == sev) for sev in signals.ORDER}
-        return {"rows": rows, "counts": counts, "nodes": len(self.entries)}
+        return {"rows": rows, "counts": counts, "nodes": len(entries), "folded": folded}
+
+    def standing(self) -> dict:
+        """The account's standing from the answers already held (standing.py);
+        `at` maps each source route to when it was read."""
+        bodies, at = [], {}
+        with self.lock:
+            for rid in standing_mod.SOURCES:
+                e = self.entries.get(node_key(rid, {}))
+                ok = bool(e) and e["status"] == 200 and e["isJson"] \
+                    and isinstance(e["body"], dict) and e["liveness"] != "test"
+                bodies.append(e["body"] if ok and e else None)
+                if e:
+                    at[rid] = e["at"]
+        out = standing_mod.of(*bodies)
+        out["at"] = at
+        return out
 
     # -- scans -------------------------------------------------------------------
 
@@ -392,25 +420,47 @@ class Engine:
         return dict(self.scan_state)
 
     def _run_scan(self, plan: list[tuple[str, dict]], fresh: bool) -> None:
+        """SCAN_WORKERS reads in flight, taken in plan order. A dead session
+        stops every worker (the reads not yet started are not sent); Stop lets
+        the reads in flight finish and starts no more."""
         st = self.scan_state
-        try:
-            for route_id, args in plan:
-                if self._scan_stop.is_set():
-                    break
+        jobs = iter(plan)
+        take = threading.Lock()
+
+        def worker() -> None:
+            while not self._scan_stop.is_set():
+                with take:
+                    job = next(jobs, None)
+                if job is None:
+                    return
+                route_id, args = job
                 st["current"] = route_id
                 have = self.entry(route_id, args)
                 if have and not fresh and time.time() - have["at"] < SCAN_SKIP_FRESH_S:
-                    st["skipped"] += 1
-                    st["done"] += 1
+                    with take:
+                        st["skipped"] += 1
+                        st["done"] += 1
                     continue
                 try:
                     self.read(route_id, args, background=True)
                 except (SessionError, SessionExpired) as e:
                     st["error"] = str(e)
-                    break
+                    self._scan_stop.set()
+                    return
                 except (TransportError, NotFound, Refused):
-                    st["errors"] += 1
-                st["done"] += 1
+                    with take:
+                        st["errors"] += 1
+                with take:
+                    st["done"] += 1
+
+        try:
+            n = max(1, min(SCAN_WORKERS, len(plan)))
+            threads = [threading.Thread(target=worker, name=f"panel-scan-{i}", daemon=True)
+                       for i in range(n)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
         finally:
             st["running"] = False
             st["current"] = ""
@@ -427,6 +477,10 @@ class Engine:
             # the Dashboard sent this route JSON; the panel form-encodes (as the
             # suite does) — say so rather than hide the difference
             desc["jsonBody"] = True
+        listed = verified_mod.of(full["id"]) if full["t"] == "gateway" else None
+        if listed:
+            desc["fields"] = verified_mod.form_fields(listed)
+        desc["verified"] = verified_mod.describe(listed) if listed else None
         twin = self._twin(full)
         desc["twin"] = twin["id"] if twin else None
         return desc
@@ -470,18 +524,21 @@ class Engine:
         files = dict(files or {})
         out = {"id": rec["id"], "kind": kind, "writesEnabled": self.allow_writes,
                "token": None, "sendable": False, "why": "", "changes": [],
-               "unchanged": [], "twin": None}
+               "unchanged": [], "twin": None, "target": {}}
 
         if rec["t"] == "gateway":
+            listed = verified_mod.of(rec["id"])
+            if listed:
+                return self._preview_verified(rec, listed, client_args, out, issue_token)
             out["request"] = self.cb_preview.build(
                 rec["id"], variables=gql_variables(
                     client_args, self.cat.full(rec["id"]).get("example")) or None,
                 dry_run=True)["request"]
-            out["why"] = ("Gateway mutations are shown, never sent. Replaying one "
-                          "executed real writes on 2026-12-12; until each mutation's "
-                          "document is verified by hand, the panel only describes them. "
-                          "Look for a REST route that does the same thing under "
-                          "'Related routes'.")
+            out["why"] = ("This gateway mutation is not on the verified list, so it is "
+                          "shown, never sent. Replaying captured mutations executed real "
+                          "writes on 2026-12-12; a mutation is sent only once its document "
+                          "has been checked by hand and listed (verified.py). Look for a "
+                          "REST route that does the same thing under 'Around it'.")
             return out
 
         path_params = desc["pathParams"]
@@ -491,6 +548,9 @@ class Engine:
             raise Refused("fill the path parameter"
                           + ("s " if len(missing) > 1 else " ") + ", ".join(missing))
         wire = forms.normalize(self._auto_args(rec, client_args), desc["fields"], path_params)
+        # the object this request acts on, as previewed: what a delete's
+        # typed confirmation must match (never the form as it is now)
+        out["target"] = {p: wire[p] for p in path_params if p not in tree_mod.AUTO_PARAMS}
 
         twin = self._twin(rec)
         live = None
@@ -523,12 +583,55 @@ class Engine:
             out["sendable"] = True
         if not issue_token:
             return out
+        out["token"] = self._issue({"id": rec["id"], "args": send, "files": files,
+                                    "request": out["request"]})
+        return out
+
+    def _issue(self, pend: dict) -> str:
+        """A single-use token for exactly this previewed request. An upload's
+        bytes ride in its preview, so only the newest upload preview is kept."""
         token = secrets.token_urlsafe(18)
         with self.lock:
             self._prune_pending()
-            self._pending[token] = {"id": rec["id"], "args": send, "files": files,
-                                    "request": out["request"], "at": time.time()}
-        out["token"] = token
+            if pend.get("files"):
+                for t in [t for t, p in self._pending.items() if p.get("files")]:
+                    del self._pending[t]
+            self._pending[token] = dict(pend, at=time.time())
+        return token
+
+    def _preview_verified(self, rec: dict, listed, client_args: dict, out: dict,
+                          issue_token: bool) -> dict:
+        """A listed gateway mutation: its own document, only its own variables,
+        each checked; the read that shows the object it acts on, read now."""
+        try:
+            variables = verified_mod.check(listed, client_args)
+        except verified_mod.Invalid as e:
+            raise Refused(str(e)) from e
+        built = self.cb_preview.build(rec["id"], variables=variables, dry_run=True,
+                                      verified=True)
+        out["request"] = built["request"]
+        out["verified"] = verified_mod.describe(listed)
+        out["changes"] = [{"field": k, "before": None, "after": v, "known": False}
+                          for k, v in variables.items()]
+        # the object it acts on, typed back at the confirm (the decided shape:
+        # a verified mutation needs --allow-writes AND its target's id typed)
+        out["target"] = {v.name: variables[v.name] for v in listed.variables
+                         if v.ids_from and isinstance(variables.get(v.name), str)}
+        after, var = listed.after
+        if after and var and variables.get(var) and after in self.cat.by_id:
+            try:
+                e = self.read(after, {var: variables[var]})
+                out["twin"] = {"id": after, "status": e["status"], "at": e["at"]}
+            except (TransportError, Refused):
+                out["twin"] = {"id": after, "status": 0, "at": time.time()}
+        if not self.allow_writes:
+            out["why"] = self._read_only()
+        else:
+            out["sendable"] = True
+        if issue_token:
+            out["token"] = self._issue({"id": rec["id"], "args": variables, "files": {},
+                                        "request": out["request"], "body": built["body"],
+                                        "verified": True})
         return out
 
     def discard(self, token: str) -> None:
@@ -542,6 +645,48 @@ class Engine:
             del self._pending[t]
         while len(self._pending) >= MAX_PENDING:
             del self._pending[next(iter(self._pending))]
+
+    def _confirm_verified(self, rec: dict, pend: dict) -> dict:
+        """Send a listed gateway mutation exactly as previewed: same document,
+        same variables, the interlock armed for that body alone, sent once."""
+        listed = verified_mod.of(rec["id"])
+        if not listed or not pend.get("verified"):
+            raise Refused(f"{rec['id']} is not on the verified list; it is never sent")
+        again = self.cb_preview.build(rec["id"], variables=pend["args"], dry_run=True,
+                                      verified=True)
+        if again["request"] != pend["request"] or again["body"] != pend["body"]:
+            raise Refused("the request changed since it was previewed — review it again")
+        try:
+            with self.tr.armed("POST", rec["p"], again["body"]):
+                res = self.cb.build(rec["id"], variables=pend["args"], confirm=True,
+                                    verified=True)
+        except TransportError as e:
+            if getattr(e, "unsure", False):
+                with self.lock:
+                    self.writes.append({"at": time.time(), "id": rec["id"], "status": 0,
+                                        "unsure": True})
+            raise
+        body = res.get("json") if "json" in res else res.get("text", "")
+        # a gateway answers 200 with `errors` when the mutation was refused
+        refused = isinstance(body, dict) and body.get("errors") and not any(
+            (body.get("data") or {}).values())
+        ok = 200 <= res["status"] < 300 and not refused
+        with self.lock:
+            self.writes.append({"at": time.time(), "id": rec["id"], "status": res["status"],
+                                "unsure": bool(res.get("unsure")), "refused": bool(refused)})
+        self._log_out(f"write sent: {rec['id']} -> {res['status']}"
+                      + (" (refused by the gateway)" if refused else ""))
+        out = {"status": res["status"], "ok": ok, "ms": res.get("ms", 0),
+               "liveness": res.get("liveness", ""), "request": res.get("request"),
+               "body": body, "isJson": "json" in res, "reread": None,
+               "unsure": res.get("unsure", "")}
+        after, var = listed.after
+        if ok and after and var and pend["args"].get(var) and after in self.cat.by_id:
+            try:
+                out["reread"] = self.summary(self.read(after, {var: pend["args"][var]}))
+            except (TransportError, Refused, SessionError):
+                pass
+        return out
 
     def confirm(self, token: str) -> dict:
         """Send exactly the previewed request. Refuses when the server is
@@ -557,7 +702,7 @@ class Engine:
                           "review the request again")
         rec = self.cat.light(pend["id"])
         if rec["t"] == "gateway":
-            raise Refused("gateway mutations are never sent from the panel")
+            return self._confirm_verified(rec, pend)
         files = pend.get("files") or None
         again = self.cb_preview.build(rec["id"], args=pend["args"], files=files,
                                       dry_run=True)["request"]
@@ -565,11 +710,19 @@ class Engine:
             raise Refused("the request changed since it was previewed — "
                           "review it again")
         path, extra = cb_mod.fill_placeholders(rec["p"], pend["args"])
-        with self.tr.armed(rec["m"], path, extra or None, files):
-            res = self.cb.build(rec["id"], args=pend["args"], confirm=True, files=files)
+        try:
+            with self.tr.armed(rec["m"], path, extra or None, files):
+                res = self.cb.build(rec["id"], args=pend["args"], confirm=True, files=files)
+        except TransportError as e:
+            if getattr(e, "unsure", False):     # it left and may have landed: on the record
+                with self.lock:
+                    self.writes.append({"at": time.time(), "id": rec["id"], "status": 0,
+                                        "unsure": True})
+            raise
         ok = 200 <= res["status"] < 300
         with self.lock:
-            self.writes.append({"at": time.time(), "id": rec["id"], "status": res["status"]})
+            self.writes.append({"at": time.time(), "id": rec["id"], "status": res["status"],
+                                "unsure": bool(res.get("unsure"))})
         self._log_out(f"write sent: {rec['id']} -> {res['status']}")
         out = {"status": res["status"], "ok": ok, "ms": res.get("ms", 0),
                "liveness": res.get("liveness", ""), "request": res.get("request"),

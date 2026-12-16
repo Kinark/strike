@@ -236,13 +236,18 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None  # a redirect means "not logged in"; surfaced, never chased
 
 
-def liveness(body: dict) -> str:
+def liveness(body: dict, gateway: bool = True) -> str:
     """'live' | 'test' | '' from a parsed JSON answer (gateway objects carry
     wksp_…/wksp_test_ compartments; v1 objects answer livemode directly, and a
     v1 list's envelope has none: its items do). A list whose items are all
     test is the sandbox's; a live list may hold test objects of its own (the
     account's test API keys sit beside its live ones), so one live item makes
-    it live."""
+    it live.
+
+    The compartment ids decide only a gateway answer (`gateway`), and a live
+    one wins over a test one: a REST answer that merely names a sandbox
+    (`GET /v1/sandboxes/fallback`, the Dashboard's preload) is not the
+    sandbox answering, and the full read of 2026-12-15 called both TEST."""
     if not isinstance(body, dict):
         return ""
     if body.get("livemode") is True:
@@ -256,11 +261,13 @@ def liveness(body: dict) -> str:
         return "test"
     if True in modes:
         return "live"
+    if not gateway:
+        return ""
     text = json.dumps(body)
-    if "wksp_test_" in text:
-        return "test"
     if GW_LIVE_RE.search(text):
         return "live"
+    if "wksp_test_" in text:
+        return "test"
     return ""
 
 
@@ -396,7 +403,7 @@ class Transport:
                     status, raw = self._wire(method, path, cls, s, data, hdrs)
                 else:
                     status, raw = self._wire(method, path, cls, s, data, hdrs, base=base)
-                return self._result(status, raw, t0)
+                return self._result(status, raw, t0, cls == "gateway")
             except urllib.error.HTTPError as e:
                 try:
                     raw = e.read()
@@ -423,11 +430,11 @@ class Transport:
                         if not self._pacer:
                             time.sleep(wait)
                         continue
-                    return self._result(status, raw, t0)
+                    return self._result(status, raw, t0, cls == "gateway")
                 if 500 <= status < 600 and resend_ok and attempt < MAX_ATTEMPTS - 1:
                     time.sleep(1.5 * (attempt + 1))
                     continue
-                out = self._result(status, raw, t0)
+                out = self._result(status, raw, t0, cls == "gateway")
                 if writes and status >= 500:
                     out["unsure"] = (f"{method} {path} answered {status} — " + _unsure(files))
                 return out
@@ -447,7 +454,7 @@ class Transport:
     def _sess(self) -> sess_mod.Session:
         return self.mgr.current(wall=True)
 
-    def _result(self, status: int, raw: bytes, t0: float) -> dict:
+    def _result(self, status: int, raw: bytes, t0: float, gateway: bool) -> dict:
         ms = int((time.monotonic() - t0) * 1000)
         parsed = None
         text = raw.decode("utf-8", "replace")
@@ -457,7 +464,7 @@ class Transport:
             except json.JSONDecodeError:
                 parsed = None
         out = {"status": status, "ms": ms,
-               "liveness": liveness(parsed) if isinstance(parsed, dict) else ""}
+               "liveness": liveness(parsed, gateway) if isinstance(parsed, dict) else ""}
         if parsed is not None:
             out["json"] = parsed
         else:

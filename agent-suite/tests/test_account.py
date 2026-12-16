@@ -11,13 +11,16 @@ concatenation so this file itself stays clean under the scrub gate.
 """
 from __future__ import annotations
 
+import io
 import json
 import os
+import socket
 import stat
 import sys
 import tempfile
 import time
 import unittest
+import urllib.error
 import urllib.parse
 from pathlib import Path
 
@@ -29,6 +32,7 @@ from strike import config as config_mod  # noqa: E402
 from strike import engine as eng  # noqa: E402
 from strike import fetcher as fetcher_mod  # noqa: E402
 from strike import forms, requirements, signals, vault  # noqa: E402
+from strike import standing as standing_mod  # noqa: E402
 from strike import tree as tree_mod  # noqa: E402
 from strike import catalog as cat_mod  # noqa: E402
 from strike import session as sess_mod  # noqa: E402
@@ -162,8 +166,14 @@ class TestSignals(unittest.TestCase):
         self.assertFalse(signals.summarize(s)["worst"])
 
     def test_sandbox_answer_is_critical(self):
-        s = signals.scan("GET /v1/balance", 200, "test", {"object": "balance"})
+        s = signals.scan("GET /v1/balance", 200, "test", {"object": "balance", "livemode": False})
         self.assertEqual([(x["sev"], x["rule"]) for x in s], [("critical", "sandbox")])
+        s = signals.scan("POST /graphql?name=XQuery", 200, "test", {"data": {"x": {"id": "wksp_test_x"}}})
+        self.assertEqual([(x["sev"], x["rule"]) for x in s], [("critical", "sandbox")])
+        # a live list of nothing but test objects is a fact about them, not the trap
+        s = signals.scan("GET /ajax/x/parties", 200, "test",
+                         {"object": "list", "data": [{"id": "p", "livemode": False}]})
+        self.assertEqual([(x["sev"], x["rule"]) for x in s], [("medium", "sandbox")])
 
     def test_http_statuses_are_provenance_not_alarms(self):
         s = signals.scan("GET /v1/x", 403, "", {"error": {"message": "no"}})
@@ -186,6 +196,44 @@ class TestSignals(unittest.TestCase):
                          {"object": "list", "data": caps})
         self.assertEqual(next(x for x in s if x["rule"] == "disabled_reason")["label"],
                          "Disabled: pending.onboarding · eps, giropay")
+
+    def test_a_full_read_does_not_flood(self):
+        # what the full read of 2026-12-15 ranked high and critical by mistake
+        flags = {f"flag_{i}_disabled": i % 2 == 0 for i in range(40)}
+        self.assertEqual(signals.scan("GET /ajax/feature_flags/evaluate", 200, "", {
+            "id": "acct_x", "object": "evaluated_feature_flags", "evaluations": flags}), [])
+        # a plain map of many booleans is a settings table too
+        self.assertEqual(signals.scan("GET /ajax/x", 200, "", {"settings": flags}), [])
+        # a real flag on a small object still speaks
+        self.assertEqual([x["label"] for x in signals.scan(
+            "GET /ajax/banking/payouts_paused", 200, "", {"paused": True})], ["Payouts paused"])
+        # a gateway's own errors are a note about the read, not verification errors
+        s = signals.scan("POST /graphql?name=XQuery", 200, "live", {
+            "data": {"x": None}, "errors": [{"message": "no", "path": ["x"]}]})
+        self.assertEqual([(x["sev"], x["rule"]) for x in s], [("info", "graphql")])
+        self.assertEqual(signals.scan("GET /ajax/error_groups", 200, "", {
+            "data": {"g": {"errors": [{"code": "x", "count": 3}]}}}), [])
+        # requirement errors still are
+        s = signals.scan("GET /v1/account", 200, "live", {"id": "acct_x", "object": "account",
+            "requirements": {"errors": [{"code": "invalid_address", "reason": "r",
+                                         "requirement": "company.address.line1"}]}})
+        self.assertEqual([(x["sev"], x["rule"]) for x in s], [("high", "errors")])
+        # options Stripe lists as unavailable, with their reasons, are a catalog
+        self.assertEqual(signals.scan("GET /v1/valid_ua_configs", 200, "", {"invalid_configs": [
+            {"id": "pcfg_x", "disabled_reason": "account_controller_unsupported_configuration"}]}), [])
+        # an object of another kind that is disabled is worth a look, not critical
+        s = signals.scan("GET /v1/x", 200, "", {"data": [
+            {"id": "pmc_x", "object": "payment_method_configuration",
+             "disabled_reason": "rejected.unsupported_business"}]})
+        self.assertEqual([(x["sev"], x["rule"]) for x in s], [("medium", "disabled_reason")])
+
+    def test_compartment_ids_decide_only_a_gateway_answer(self):
+        fallback = {"object": "sandbox", "fallback_sandbox": {"id": "wksp_test_" + "a" * 12}}
+        self.assertEqual(tr_mod.liveness(fallback, gateway=False), "")
+        self.assertEqual(tr_mod.liveness(fallback), "test")
+        both = {"a": "wksp_" + "L" * 12, "b": "wksp_test_" + "a" * 12}
+        self.assertEqual(tr_mod.liveness(both), "live")
+        self.assertEqual(tr_mod.liveness({"livemode": False}, gateway=False), "test")
 
     def test_disabled_reasons_group_by_family_and_grade_by_scope(self):
         # one compliance decision per capability is ONE finding, and payment
@@ -349,8 +397,14 @@ class TestTree(unittest.TestCase):
         self.assertEqual(kind("DELETE /v1/webhook_endpoints/{webhook_endpoint}"), "delete")
         self.assertEqual(kind("POST /ajax/invalidate_session"), "session")
         self.assertEqual(kind("GET /{account}"), "page")
-        self.assertEqual(kind("POST /v1/files"), "upload")     # shown, not offered
+        self.assertEqual(kind("POST /v1/files"), "upload")
         self.assertTrue(all(tree_mod.route_kind(r) == "external" for r in CAT.rows if r["tp"]))
+        # the gateway's own addresses carry no operation: listed, never read
+        # (the full read of 2026-12-15 planned all three and the interlock refused them)
+        for rid in ("POST /graphql", "POST /graphql/multiregion", "POST /graphql/onlinelz"):
+            self.assertEqual(kind(rid), "gateway", rid)
+            self.assertFalse(tree_mod.is_read(CAT.by_id[rid]), rid)
+        self.assertNotIn("POST /graphql", [rid for rid, _ in TREE.area_plan(None)])
 
     def test_bulk_reads_are_reads_that_need_no_id(self):
         for rid, _ in TREE.area_plan(None):
@@ -734,6 +788,187 @@ class _env:
                 os.environ.pop(k, None)
             else:
                 os.environ[k] = v
+
+
+class TestStanding(unittest.TestCase):
+    """standing.of: the few facts the panel leads with, from bodies already read."""
+
+    def test_unread_is_unknown_and_says_so(self):
+        st = standing_mod.of(None)
+        self.assertEqual((st["tone"], st["word"], st["facts"]), ("unknown", "", []))
+        self.assertFalse(any(st["read"].values()))
+
+    def test_restricted_paused_and_past_due(self):
+        acct = {"dashboard_account_status": "restricted", "charges_enabled": True,
+                "payouts_enabled": True, "country": "US", "default_currency": "usd",
+                "business_profile": {"name": "Shop"},
+                "requirements": {"past_due": ["interv_x"], "currently_due": ["interv_x", "b"],
+                                 "disabled_reason": "other", "current_deadline": 1765411200}}
+        risk = {"tasks": [{"id": "t2", "due_date": 300, "cta": {"text": "Respond"}},
+                          {"id": "t1", "due_date": 100, "body": {"template": "x"}},
+                          {"id": "t0"}, "not a task"]}
+        st = standing_mod.of(acct, {"available": [{"amount": 5, "currency": "usd"},
+                                                  {"amount": 7, "currency": "usd"},
+                                                  {"amount": 1, "currency": "eur"}, "junk"]},
+                             {"paused": True},
+                             {"banner": {"title": "Payouts paused", "button": {"text": "Fix"}}}, risk)
+        self.assertEqual((st["word"], st["tone"], st["name"]), ("restricted", "bad", "Shop"))
+        self.assertEqual((st["pastDue"], st["dueNow"], st["deadline"]), (1, 2, 1765411200))
+        self.assertEqual(st["facts"], [
+            {"key": "charges", "label": "Charges", "on": True, "note": ""},
+            {"key": "payouts", "label": "Payouts", "on": False, "note": "paused"}])
+        self.assertEqual(st["available"], [{"amount": 12, "currency": "usd"},
+                                           {"amount": 1, "currency": "eur"}])
+        self.assertEqual(st["banner"]["action"], "Fix")
+        self.assertEqual([t["id"] for t in st["tasks"]], ["t1", "t2", "t0"], "by due date, undated last")
+
+    def test_a_word_is_derived_when_the_dashboard_gives_none(self):
+        self.assertEqual(standing_mod.of({"charges_enabled": True, "payouts_enabled": True})["word"], "enabled")
+        st = standing_mod.of({"charges_enabled": True, "payouts_enabled": False})
+        self.assertEqual((st["word"], st["tone"]), ("restricted", "bad"))
+        st = standing_mod.of({"charges_enabled": True, "payouts_enabled": True,
+                              "requirements": {"currently_due": ["x"]}})
+        self.assertEqual((st["word"], st["tone"]), ("action needed", "warn"))
+        self.assertIsNone(standing_mod.of({"x": 1}, banner={"banner": {"type": "info"}})["banner"],
+                          "a banner with no words is no banner")
+
+
+class PanelWire(FakeWire):
+    """FakeWire plus the routes the panel's engine work needs, an optional
+    delay, a concurrency counter and a write that fails the way the network does."""
+
+    def __init__(self, delay=0.0):
+        super().__init__()
+        self.delay = delay
+        self.live = 0
+        self.peak = 0
+        self.lock = __import__("threading").Lock()
+        self.post_fails = None        # None | "502" | "timeout"
+        self.uploads: list[tuple[str, str, bytes | None]] = []
+        self.payouts = [{"id": f"po_{i}", "object": "payout", "status": "failed",
+                         "failure_code": "insufficient_funds", "amount": 100 * i}
+                        for i in range(1, 4)]
+
+    def __call__(self, method, path, cls, s, data, headers, base=tr_mod.BASE):
+        with self.lock:
+            self.live += 1
+            self.peak = max(self.peak, self.live)
+        try:
+            if self.delay:
+                time.sleep(self.delay)
+            bare = path.split("?")[0]
+            if method == "POST" and self.post_fails:
+                self.calls.append((method, path, data))
+                if self.post_fails == "timeout":
+                    raise socket.timeout("timed out")
+                raise urllib.error.HTTPError(path, 502, "Bad Gateway", None,  # type: ignore[arg-type]
+                                             io.BytesIO(b'{"error": {"message": "upstream"}}'))
+            if bare == "/v1/payouts" and method == "GET":
+                self.calls.append((method, path, data))
+                return 200, json.dumps({"object": "list", "data": self.payouts[:2] if "limit" in path else self.payouts}).encode()
+            if bare == "/ajax/banking/payouts_paused":
+                self.calls.append((method, path, data))
+                return 200, json.dumps({"paused": True}).encode()
+            if bare == "/v1/files" and method == "POST":
+                self.calls.append((method, path, data))
+                self.uploads.append((base, headers.get("Content-Type", ""), data))
+                return 200, json.dumps({"id": "file_" + "F" * 14, "object": "file",
+                                        "size": len(data or b"")}).encode()
+            return super().__call__(method, path, cls, s, data, headers, base)
+        finally:
+            with self.lock:
+                self.live -= 1
+
+
+def panel_engine(allow_writes=False, delay=0.0):
+    e, _ = make_engine(allow_writes)
+    wire = PanelWire(delay)
+    e.tr._wire = wire
+    return e, wire
+
+
+class TestPanelEngine(unittest.TestCase):
+    """The engine work the rewritten panel leans on (2026-12-15)."""
+
+    def test_standing_is_read_from_held_answers_and_skips_sandbox(self):
+        e, wire = panel_engine()
+        self.assertEqual(e.standing()["tone"], "unknown")
+        e.read("GET /v1/account")
+        e.read("GET /ajax/banking/payouts_paused")
+        st = e.standing()
+        self.assertEqual(st["facts"][1], {"key": "payouts", "label": "Payouts", "on": False, "note": "paused"})
+        self.assertEqual(set(st["at"]), {"GET /v1/account", "GET /ajax/banking/payouts_paused"})
+        wire.account["livemode"] = False
+        e.read("GET /v1/account")
+        self.assertFalse(e.standing()["read"]["account"], "a sandbox answer is not the account's standing")
+
+    def test_a_scan_runs_three_reads_at_a_time_in_plan_order(self):
+        e, wire = panel_engine(delay=0.12)
+        plan = [("GET /v1/payouts", {"limit": i}) for i in range(1, 7)]
+        t0 = time.monotonic()
+        e.start_scan("test", plan)
+        e._scan_thread.join(5)
+        took = time.monotonic() - t0
+        st = e.scan_state
+        self.assertEqual((st["running"], st["done"], st["errors"]), (False, 6, 0))
+        self.assertEqual(wire.peak, eng.SCAN_WORKERS)
+        self.assertLess(took, 6 * 0.12 * 0.75, "parallel, not serial")
+        first = sorted(urllib.parse.parse_qs(c[1].split("?", 1)[1])["limit"][0] for c in wire.calls[:3])
+        self.assertEqual(first, ["1", "2", "3"], "taken in plan order")
+
+    def test_stop_lets_reads_in_flight_finish_and_starts_no_more(self):
+        e, wire = panel_engine(delay=0.15)
+        e.start_scan("test", [("GET /v1/payouts", {"limit": i}) for i in range(1, 13)])
+        time.sleep(0.05)
+        e.stop_scan()
+        e._scan_thread.join(5)
+        self.assertFalse(e.scan_state["running"])
+        self.assertEqual(len(wire.calls), eng.SCAN_WORKERS, "only the reads already in flight")
+        self.assertEqual(e.scan_state["done"], eng.SCAN_WORKERS)
+
+    def test_the_same_finding_in_two_answers_is_one_row(self):
+        e, _ = panel_engine()
+        e.read("GET /v1/payouts")
+        e.read("GET /v1/payouts", {"limit": 2})
+        att = e.attention()
+        failed = [r for r in att["rows"] if r.get("owners") and "po_1" in r["owners"]]
+        self.assertEqual(len(failed), 1, att["rows"])
+        self.assertEqual(failed[0]["args"], {}, "the answer naming the most objects leads")
+        self.assertEqual(failed[0]["also"], [["GET /v1/payouts", {"limit": 2}]])
+        self.assertGreaterEqual(att["folded"], 1)
+        self.assertEqual(att["nodes"], 2)
+
+    def test_a_preview_names_the_object_it_acts_on(self):
+        e, _ = panel_engine()
+        pv = e.preview("DELETE /v1/webhook_endpoints/{webhook_endpoint}", {"webhook_endpoint": "we_1"})
+        self.assertEqual(pv["target"], {"webhook_endpoint": "we_1"})
+        self.assertEqual(e.preview("POST /v1/account", {"business_dba": "N"})["target"], {})
+
+    def test_a_discarded_preview_cannot_be_confirmed(self):
+        e, wire = panel_engine(allow_writes=True)
+        pv = e.preview("POST /v1/account", {"business_dba": "New name"})
+        e.discard(pv["token"])
+        e.discard("no-such-token")                       # harmless
+        with self.assertRaises(eng.Refused):
+            e.confirm(pv["token"])
+        self.assertEqual(wire.sent("POST"), [])
+
+    def test_a_write_that_may_have_landed_is_on_the_record(self):
+        for how in ("502", "timeout"):
+            e, wire = panel_engine(allow_writes=True)
+            wire.post_fails = how
+            pv = e.preview("POST /v1/account", {"business_dba": "New name"})
+            if how == "502":
+                res = e.confirm(pv["token"])
+                self.assertEqual(res["status"], 502)
+                self.assertTrue(res["unsure"])
+            else:
+                with self.assertRaises(eng.TransportError) as cm:
+                    e.confirm(pv["token"])
+                self.assertTrue(cm.exception.unsure)
+            self.assertEqual(len(wire.sent("POST")), 1, f"{how}: sent once, never resent")
+            self.assertEqual(len(e.writes), 1)
+            self.assertTrue(e.writes[0]["unsure"], how)
 
 
 if __name__ == "__main__":

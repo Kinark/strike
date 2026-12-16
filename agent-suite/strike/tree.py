@@ -237,10 +237,18 @@ def path_params(path: str) -> list[str]:
     return PLACEHOLDER_RE.findall(path.split("?")[0])
 
 
+def is_gateway_itself(row: dict) -> bool:
+    """`POST /graphql` with no operation: the gateway's own address. Every
+    operation it serves is its own route (`?name=…`); this one has no document,
+    so there is nothing to send (the full read of 2026-12-15 planned the three
+    of them as reads, and the write interlock refused each)."""
+    return row["t"] == "gateway" and not row.get("gwop")
+
+
 def is_read(row: dict) -> bool:
     """A route the panel may run without any confirmation."""
     return (not row["w"] and not row["tp"] and not row["sess"]
-            and row["t"] in CALLABLE
+            and row["t"] in CALLABLE and not is_gateway_itself(row)
             and (row["t"] == "gateway" or row["m"] == "GET"))
 
 
@@ -252,15 +260,17 @@ def is_bulk_readable(row: dict) -> bool:
 
 
 def route_kind(row: dict) -> str:
-    """read | write | delete | page | external | session | upload — what the
-    UI offers. An upload (multipart, POST /v1/files) is shown, not offered:
-    the panel has no file picker yet; the agent suite sends it."""
+    """read | write | delete | page | external | session | upload | gateway —
+    what the UI offers. An upload is the multipart route (POST /v1/files);
+    `gateway` is the gateway's own address, listed and never called."""
     if row["tp"]:
         return "external"
     if row["sess"]:
         return "session"
     if row["t"] not in CALLABLE:
         return "page"
+    if is_gateway_itself(row):
+        return "gateway"
     if row.get("enc") == "multipart":
         return "upload"
     if row["w"]:

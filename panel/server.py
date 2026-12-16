@@ -41,8 +41,12 @@ from strike import engine as eng             # noqa: E402
 from strike import forms, requirements, signals, tree as tree_mod, vault  # noqa: E402
 from strike import catalog as cat_mod        # noqa: E402
 from strike import semantic as sem_mod       # noqa: E402
+from strike import nav as nav_mod             # noqa: E402
+from strike import upload as upload_mod       # noqa: E402
 
 STATIC = HERE / "static"
+REQUIREMENT_SOURCES = ("GET /v1/account", "GET /v1/accounts/{account}/capabilities",
+                       "GET /v1/accounts/{account}/persons")
 MAX_BODY = 1 << 20
 
 
@@ -68,6 +72,13 @@ class App:
         except Exception as e:  # noqa: BLE001 — search degrades to substring
             log(f"semantic index unavailable ({e}); search falls back to substring")
             self.sem = None
+        # the agents' ranking (trust, intent, landmarks, aliases): the panel's
+        # find and the suite's `find` put the same route first
+        try:
+            self.nav = nav_mod.Nav(self.cat, self.sem) if self.sem else None
+        except Exception as e:  # noqa: BLE001 — falls back to the text index
+            log(f"navigation index unavailable ({e}); search ranks by text only")
+            self.nav = None
         self.vault = vault.Vault(config_mod.details_path())
         self.accounts = cfg["accounts"]
         self._engines: dict[int, eng.Engine] = {}
@@ -118,6 +129,7 @@ class App:
             "scan": dict(e.scan_state),
             "attention": att["counts"],
             "nodes": att["nodes"],
+            "standing": e.standing(),
             "changes": len(e.changes),
             "writesSent": len(e.writes),
             "seq": e._seq,
@@ -186,7 +198,7 @@ class App:
                           example=full.get("example") if rec["t"] == "gateway" else None),
             "form": desc,
             "entry": entry,
-            "variants": [e.summary(x) | {"args": x["args"]} for x in e.entries_of(rec["id"])],
+            "variants": [{**(e.summary(x) or {}), "args": x["args"]} for x in e.entries_of(rec["id"])],
             "related": related,
             "suggest": e.suggestions(rec),
             "vault": {}, "prefill": {}, "twin": None,
@@ -199,14 +211,12 @@ class App:
                           if p not in tree_mod.AUTO_PARAMS]
                 if all(args.get(p) for p in params):
                     targs = {p: args[p] for p in params}
+                    # what was already read, never a read of its own: opening
+                    # a page (an outside link included) sends nothing; the
+                    # form offers the read as a button
                     te = e.entry(twin["id"], targs)
-                    if not te:
-                        try:
-                            te = e.read(twin["id"], targs)
-                        except (eng.TransportError, eng.Refused):
-                            te = None
                     if te:
-                        out["twin"] = e.summary(te) | {"id": twin["id"], "args": targs}
+                        out["twin"] = {**(e.summary(te) or {}), "id": twin["id"], "args": targs}
                         if te["status"] == 200 and isinstance(te["body"], dict) \
                                 and te["body"].get("object") != "list":
                             for f in desc["fields"]:
@@ -220,7 +230,9 @@ class App:
         e = self.engine(ix)
         q = q.strip()
         ids: list[str] = []
-        if q:
+        if q and self.nav:
+            ids = [r["id"] for _score, r, _mark in self.nav.rank(q)[0]]
+        elif q:
             exact_first = "/" in q or (q[:1].isupper() and " " not in q)
             sub = [r["id"] for r in self.cat.search(q, limit=limit)["rows"]]
             sem = [r["id"] for r in self.sem.search(q, limit=limit)["rows"]] if self.sem else []
@@ -230,19 +242,21 @@ class App:
         rows = [self.row(e, self.cat.by_id[i]) for i in ids[:limit] if i in self.cat.by_id]
         return {"q": q, "total": len(ids), "rows": rows}
 
-    def requirements_view(self, ix: int, fresh: bool) -> dict:
+    def requirements_view(self, ix: int, fresh: bool, missing: bool = False) -> dict:
+        """The asks, from what has been read. Nothing is read unless the page
+        asked: `fresh` re-reads the three sources, `missing` reads the ones
+        never read (both are a click; opening the page reads nothing)."""
         e = self.engine(ix)
         bodies = []
-        for rid in ("GET /v1/account", "GET /v1/accounts/{account}/capabilities",
-                    "GET /v1/accounts/{account}/persons"):
+        for rid in REQUIREMENT_SOURCES:
             ent = e.entry(rid)
-            if fresh or not ent:
+            if fresh or (missing and not ent):
                 try:
                     ent = e.read(rid)
                 except (eng.TransportError, eng.Refused):
                     ent = None
-            ok = ent and ent["status"] == 200 and isinstance(ent["body"], dict)
-            bodies.append(ent["body"] if ok else None)
+            bodies.append(ent["body"] if ent and ent["status"] == 200
+                          and isinstance(ent["body"], dict) else None)
         out = requirements.collect(*bodies)
         fields_of: dict[str, set] = {}
         values = self.vault.load()["values"]
@@ -294,7 +308,7 @@ class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     app: App
 
-    def log_message(self, fmt, *args):  # request lines stay out of the terminal
+    def log_message(self, format: str, *args) -> None:  # noqa: A002 — request lines stay out of the terminal
         pass
 
     # -- gates -----------------------------------------------------------------
@@ -305,7 +319,7 @@ class Handler(BaseHTTPRequestHandler):
         carry the X-Panel header no cross-origin page can set without a
         preflight this server never answers."""
         host = (self.headers.get("Host") or "").lower()
-        port = self.server.server_address[1]
+        port = getattr(self.server, "server_port", None)   # HTTPServer sets it at bind
         if host not in (f"127.0.0.1:{port}", f"localhost:{port}"):
             self._json(403, {"error": "this panel only answers on its own local address"})
             return False
@@ -363,7 +377,7 @@ class Handler(BaseHTTPRequestHandler):
     def _run(self, fn) -> None:
         try:
             self._json(200, fn())
-        except BadRequest as e:
+        except (BadRequest, upload_mod.UploadError) as e:
             self._json(400, {"error": str(e)})
         except eng.NotFound as e:
             self._json(404, {"error": str(e)})
@@ -406,6 +420,12 @@ class Handler(BaseHTTPRequestHandler):
                 raise BadRequest("args must be an object")
             return a
 
+        def limit() -> int:
+            try:
+                return max(1, min(300, int(q.get("limit") or 60)))
+            except ValueError as e:
+                raise BadRequest("bad limit") from e
+
         def ix() -> int:
             try:
                 return int(q.get("a") or 0)
@@ -417,9 +437,10 @@ class Handler(BaseHTTPRequestHandler):
             "/api/tree": lambda: app.tree_view(ix()),
             "/api/area": lambda: app.area_view(ix(), q.get("id", "")),
             "/api/node": lambda: app.node(ix(), q.get("id", ""), args_of()),
-            "/api/search": lambda: app.search(ix(), q.get("q", "")),
+            "/api/search": lambda: app.search(ix(), q.get("q", ""), limit()),
             "/api/attention": lambda: app.engine(ix()).attention(),
-            "/api/requirements": lambda: app.requirements_view(ix(), q.get("fresh") == "1"),
+            "/api/requirements": lambda: app.requirements_view(
+                ix(), q.get("read") == "fresh", q.get("read") == "missing"),
             "/api/changes": lambda: {"rows": list(app.engine(ix()).changes),
                                      "writes": app.engine(ix()).writes},
             "/api/scan": lambda: dict(app.engine(ix()).scan_state),
@@ -430,11 +451,42 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(404, {"error": "not found"})
         self._run(fn)
 
+    def _upload(self, url) -> dict:
+        """A file picked in the page, previewed for the multipart route. The
+        bytes come raw (not JSON, not base64) and are read once; the preview
+        carries their digest, so the confirm sends exactly these bytes."""
+        q = {k: v[0] for k, v in parse_qs(url.query).items()}
+        if (self.headers.get("Content-Type") or "").split(";")[0].strip() \
+                != "application/octet-stream":
+            raise BadRequest("send the file as application/octet-stream")
+        try:
+            n = int(self.headers.get("Content-Length") or -1)
+            a = int(q.get("a") or 0)
+            args = json.loads(q.get("args") or "{}")
+        except ValueError as e:
+            raise BadRequest("bad length, account index or args") from e
+        if n < 0:
+            raise BadRequest("the upload needs a Content-Length")
+        if n > upload_mod.MAX_BYTES:
+            raise BadRequest(f"the file is {n} bytes; the panel sends at most "
+                             f"{upload_mod.MAX_BYTES} in one part")
+        if not isinstance(args, dict):
+            raise BadRequest("args must be an object")
+        data = self.rfile.read(n)
+        if len(data) != n:
+            raise BadRequest("the upload ended early")
+        part = q.get("part") or "file"
+        up = upload_mod.from_bytes(part, q.get("name") or "", data)
+        return self.app.engine(a).preview(q.get("id") or "POST /v1/files", args,
+                                          files={part: up})
+
     def do_POST(self) -> None:  # noqa: N802
         url = urlparse(self.path)
         if not self._gate(api=True):
             return
         app = self.app
+        if url.path == "/api/upload":
+            return self._run(lambda: self._upload(url))
         try:
             body = self._body()
         except BadRequest as e:
@@ -458,6 +510,12 @@ class Handler(BaseHTTPRequestHandler):
                 raise BadRequest("values must be an object")
             return {"schema": vault.schema(), **app.vault.save(vals)}
 
+        def discard() -> dict:
+            # closing a review throws its one-time token away: nothing that
+            # was not confirmed stays confirmable
+            app.engine(ix()).discard(str(body.get("token", "")))
+            return {"discarded": True}
+
         def clear_details() -> dict:
             app.vault.clear()
             return {"schema": vault.schema(), **app.vault.load()}
@@ -469,6 +527,7 @@ class Handler(BaseHTTPRequestHandler):
             "/api/scan/stop": lambda: app.engine(ix()).stop_scan(),
             "/api/preview": lambda: app.engine(ix()).preview(str(body.get("id", "")), args_of()),
             "/api/confirm": lambda: app.engine(ix()).confirm(str(body.get("token", ""))),
+            "/api/discard": lambda: discard(),
             "/api/details": save_details,
             "/api/details/seed": lambda: app.seed_details(ix()),
             "/api/details/clear": clear_details,

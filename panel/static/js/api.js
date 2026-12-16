@@ -1,71 +1,76 @@
-// api.js — the only module that talks to the local server. Every call carries
-// the X-Panel header the server demands and an AbortSignal, so a response
-// that arrives after the user has moved on is dropped, never rendered.
+// api.js — the page's only door to the local server. Every call carries the
+// X-Panel header the server requires and the account index it is about.
 
 export class ApiError extends Error {
-  /** `unsure`: a write left and its fate is unknown — never say "not sent". */
-  constructor(status, message, session = false, unsure = false) {
+  /** @param {number} status @param {string} message @param {{session?: boolean, unsure?: boolean}} [extra] */
+  constructor(status, message, extra = {}) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
-    this.session = session;
-    this.unsure = unsure;
+    this.session = !!extra.session;
+    this.unsure = !!extra.unsure;
   }
 }
 
-async function request(method, path, body, signal) {
-  let res;
-  try {
-    res = await fetch(path, {
-      method,
-      signal,
-      cache: 'no-store',
-      headers: body === undefined
-        ? { 'X-Panel': '1' }
-        : { 'X-Panel': '1', 'Content-Type': 'application/json' },
-      body: body === undefined ? undefined : JSON.stringify(body),
-    });
-  } catch (e) {
-    if (e.name === 'AbortError') throw e;
-    throw new ApiError(0, 'The panel server is not answering. Check that it is still running in your terminal, then try again.');
-  }
-  let data = null;
-  try {
-    data = await res.json();
-  } catch { /* a non-JSON answer is reported by status below */ }
+/** True for the abort a superseded load throws: never shown to anyone.
+ *  @param {unknown} e */
+export function isAbort(e) {
+  return e instanceof DOMException && e.name === 'AbortError';
+}
+
+/** @param {Response} res */
+async function decode(res) {
+  let body = null;
+  try { body = await res.json(); } catch { /* an empty or non-JSON answer */ }
   if (!res.ok) {
-    throw new ApiError(res.status, data?.error ?? `The panel server answered ${res.status}.`,
-      Boolean(data?.session), Boolean(data?.unsure));
+    const msg = body && typeof body.error === 'string' ? body.error : `the panel answered ${res.status}`;
+    throw new ApiError(res.status, msg, { session: body?.session, unsure: body?.unsure });
   }
-  return data;
+  return body;
 }
 
-const get = (path, params, signal) => {
+/** @template T @param {string} path @param {Record<string, unknown>} [params]
+ *  @param {AbortSignal} [signal] @returns {Promise<T>} */
+export async function get(path, params = {}, signal) {
   const q = new URLSearchParams();
-  for (const [k, v] of Object.entries(params ?? {})) {
-    if (v !== undefined && v !== null && v !== '') q.set(k, typeof v === 'object' ? JSON.stringify(v) : String(v));
+  for (const [k, v] of Object.entries(params)) {
+    if (v === undefined || v === null || v === '') continue;
+    q.set(k, typeof v === 'object' ? JSON.stringify(v) : String(v));
   }
-  const qs = q.toString();
-  return request('GET', qs ? `${path}?${qs}` : path, undefined, signal);
-};
-const post = (path, body, signal) => request('POST', path, body ?? {}, signal);
+  const res = await fetch(`/api/${path}${q.size ? '?' + q : ''}`, {
+    headers: { 'X-Panel': '1' }, signal, cache: 'no-store',
+  });
+  return decode(res);
+}
 
-export const api = {
-  state: (a, signal) => get('/api/state', { a }, signal),
-  tree: (a, signal) => get('/api/tree', { a }, signal),
-  area: (a, id, signal) => get('/api/area', { a, id }, signal),
-  node: (a, id, args, signal) => get('/api/node', { a, id, args }, signal),
-  read: (a, id, args, signal) => post('/api/read', { a, id, args }, signal),
-  search: (a, q, signal) => get('/api/search', { a, q }, signal),
-  attention: (a, signal) => get('/api/attention', { a }, signal),
-  requirements: (a, fresh, signal) => get('/api/requirements', { a, fresh: fresh ? 1 : '' }, signal),
-  changes: (a, signal) => get('/api/changes', { a }, signal),
-  startScan: (a, scope, fresh) => post('/api/scan', { a, scope, fresh: Boolean(fresh) }),
-  stopScan: (a) => post('/api/scan/stop', { a }),
-  preview: (a, id, args, signal) => post('/api/preview', { a, id, args }, signal),
-  confirm: (a, token) => post('/api/confirm', { a, token }),
-  details: (signal) => get('/api/details', {}, signal),
-  saveDetails: (values) => post('/api/details', { values }),
-  seedDetails: (a) => post('/api/details/seed', { a }),
-  clearDetails: () => post('/api/details/clear', {}),
-};
+/** @template T @param {string} path @param {Record<string, unknown>} body
+ *  @param {AbortSignal} [signal] @returns {Promise<T>} */
+export async function post(path, body, signal) {
+  const res = await fetch(`/api/${path}`, {
+    method: 'POST',
+    headers: { 'X-Panel': '1', 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+    signal,
+  });
+  return decode(res);
+}
+
+/** A picked file, sent raw (not JSON, not base64) for the server to preview as
+ *  the multipart upload; the preview names its digest, never its bytes.
+ *  @template T @param {File} file @param {Record<string, unknown>} params
+ *  @param {AbortSignal} [signal] @returns {Promise<T>} */
+export async function upload(file, params, signal) {
+  const q = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) {
+    if (v === undefined || v === null) continue;
+    q.set(k, typeof v === 'object' ? JSON.stringify(v) : String(v));
+  }
+  q.set('name', file.name);
+  const res = await fetch(`/api/upload?${q}`, {
+    method: 'POST',
+    headers: { 'X-Panel': '1', 'Content-Type': 'application/octet-stream' },
+    body: file,
+    signal,
+  });
+  return decode(res);
+}

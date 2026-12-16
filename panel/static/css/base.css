@@ -1,62 +1,103 @@
-/* base.css — element defaults. No component rules here. */
+/* base.css — the paper and the three voices. */
 
 *, *::before, *::after { box-sizing: border-box; }
 
 html {
-  font-family: var(--font-ui);
-  font-size: 100%;
-  line-height: 1.5;
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
-  background: var(--bg);
-  color: var(--text);
-  scrollbar-gutter: stable;
+  scroll-padding-top: calc(var(--bar-h) + var(--s4));
+  /* a field focused under the form's sticky foot scrolls clear of it (WCAG 2.4.11) */
+  scroll-padding-bottom: 88px;
 }
 
-body { margin: 0; font-size: var(--fs-14); min-height: 100dvh; }
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font: 400 var(--t-base) / 1.5 var(--sans);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  font-synthesis-weight: none;
+}
 
-h1, h2, h3, h4, p, ul, ol, dl, dd, figure { margin: 0; }
-ul, ol { padding: 0; list-style: none; }
+h1, h2, h3, h4, p, ol, ul, dl, dd, figure, blockquote, pre { margin: 0; }
+ol, ul { padding: 0; list-style: none; }
+h1, h2, h3 { text-wrap: balance; }
+p, li, dd { text-wrap: pretty; }
 
-h1 { font-size: var(--fs-22); line-height: 1.25; font-weight: 650; letter-spacing: -0.01em; text-wrap: balance; }
-h2 { font-size: var(--fs-15); line-height: 1.35; font-weight: 650; }
-h3 { font-size: var(--fs-13); line-height: 1.4; font-weight: 650; }
-p { text-wrap: pretty; }
+a {
+  color: var(--carbon);
+  text-decoration-line: underline;
+  text-decoration-color: color-mix(in oklch, currentColor 30%, transparent);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+  transition: text-decoration-color var(--fast) var(--ease);
+}
+a:hover { text-decoration-color: currentColor; }
 
-a { color: var(--accent-strong); text-decoration: none; }
-a:hover { text-decoration: underline; text-underline-offset: 2px; }
+code, kbd, pre, .mono {
+  font-family: var(--mono);
+  font-size: var(--t-mono);
+  font-variant-ligatures: none;
+}
+code { overflow-wrap: anywhere; }
+kbd {
+  display: inline-block;
+  min-width: 20px;
+  padding: 0 var(--s1);
+  border: 1px solid var(--rule-strong);
+  border-bottom-width: 2px;
+  border-radius: var(--r-control);
+  color: var(--graphite);
+  font-size: 11px;
+  line-height: 16px;
+  text-align: center;
+}
+pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 
-code, kbd, pre, .mono { font-family: var(--font-mono); font-size: 0.925em; }
-pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.num { font-variant-numeric: tabular-nums; }
+.muted { color: var(--graphite); }
 
-button, input, select, textarea { font: inherit; color: inherit; }
-button { cursor: pointer; }
-button:disabled { cursor: not-allowed; }
+:focus-visible {
+  outline: 2px solid var(--carbon);
+  outline-offset: 2px;
+  border-radius: var(--r-control);
+}
+:focus:not(:focus-visible) { outline: none; }
 
-:focus { outline: none; }
-:focus-visible { box-shadow: var(--focus-ring); border-radius: var(--r-sm); }
+::selection { background: var(--carbon-tint); }
 
-table { border-collapse: collapse; width: 100%; }
-th { text-align: start; font-weight: 600; }
+/* only for screen readers */
+.sr {
+  position: absolute;
+  width: 1px; height: 1px;
+  padding: 0; margin: -1px;
+  overflow: hidden; clip-path: inset(50%);
+  white-space: nowrap; border: 0;
+}
+
+.skip {
+  position: fixed;
+  top: var(--s2); left: var(--s2);
+  z-index: 100;
+  padding: var(--s2) var(--s3);
+  background: var(--ink);
+  color: var(--paper);
+  border-radius: var(--r-control);
+  transform: translateY(-200%);
+  transition: transform var(--mid) var(--ease);
+}
+.skip:focus-visible { transform: none; }
+
+.noscript { max-width: var(--measure); margin: var(--s7) auto; padding: 0 var(--s5); font-family: var(--serif); font-size: var(--t-md); }
 
 [hidden] { display: none !important; }
 
-.skip {
-  position: absolute; inset-inline-start: var(--s-2); top: -100px; z-index: 100;
-  background: var(--surface); color: var(--text); padding: var(--s-2) var(--s-3);
-  border: 1px solid var(--line-strong); border-radius: var(--r-md);
-}
-.skip:focus { top: var(--s-2); }
-
-.noscript { max-width: var(--measure); margin: var(--s-7) auto; padding: 0 var(--s-4); }
-
-.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
-    animation-duration: 0.001ms !important;
+    animation-duration: 1ms !important;
     animation-iteration-count: 1 !important;
-    transition-duration: 0.001ms !important;
+    transition-duration: 1ms !important;
     scroll-behavior: auto !important;
   }
 }

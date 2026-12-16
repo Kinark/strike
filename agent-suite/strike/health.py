@@ -144,14 +144,19 @@ def findings(ans: list[dict]) -> list[dict]:
     return rows
 
 
-def folded(rows: list[dict]) -> tuple[list[dict], int]:
+def folded(rows: list[dict], addr=None) -> tuple[list[dict], int]:
     """(rows, how many folded): a finding already reported (same rule, label
     and detail) about the same objects is an echo from another answer: it
     becomes an `also` address on the one that names them. The answer naming the
     most objects leads, so ten failed payouts from a short list fold into the
     sixteen of a longer one, whatever order they were read in; the lead takes
     the place of the earliest row it absorbed (rows come newest first within a
-    severity)."""
+    severity). `addr(row)` is what an `also` entry records (default: the
+    agents' (route, look address) pair; the panel records [route id, args])."""
+    def agents_addr(r: dict):
+        return (r["route"], r["at"])
+    if addr is None:
+        addr = agents_addr
     def key(r: dict) -> tuple:
         return (r["sev"], r.get("rule"), r["label"].split(" · ")[0], r.get("detail") or "")
 
@@ -168,7 +173,7 @@ def folded(rows: list[dict]) -> tuple[list[dict], int]:
             o = owners[i]
             if leads and (o <= covered if o else not covered):
                 lead = max(leads, key=lambda j: len(owners[j] & o))     # first on ties
-                rows[lead].setdefault("also", []).append((rows[i]["route"], rows[i]["at"]))
+                rows[lead].setdefault("also", []).append(addr(rows[i]))
                 place[lead] = min(place[lead], i)
                 n += 1
                 continue

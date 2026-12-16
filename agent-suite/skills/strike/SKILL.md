@@ -264,12 +264,16 @@ Raw JSON for scripts: `search`, `ask`, `get`, `groups`, `schema`, `status`,
   so it is never resent: the answer says `UNSURE:` and names the read to check.
   Read it before sending anything again; a second send can be a second case,
   refund or file.
-- **Gateway mutations are defused, always.** On 2026-12-12, replaying the
-  captured example of an all-optional-argument mutation EXECUTED it — eleven
-  writes, one of which deleted the session's own IAM token. The suite never
-  sends a mutation a replayable document: the operation signature is kept and
-  the selection set replaced by `{ __typename }`, so validation names the
-  required variables and nothing executes.
+- **Gateway mutations are defused, unless hand-verified.** On 2026-12-12,
+  replaying the captured example of an all-optional-argument mutation
+  EXECUTED it — eleven writes, one of which deleted the session's own IAM
+  token. The suite never sends a mutation a replayable document: the
+  operation signature is kept and the selection set replaced by
+  `{ __typename }`, so validation names the required variables and nothing
+  executes. The exception is a short list checked by hand (`verified.py`; the
+  card says "verified mutation"): each sends its own listed document with only
+  its listed variables, through the same dry_run → confirm path as a REST
+  write. Today: acknowledging a health insight and clearing that again.
 - **Session-surface routes are quarantined** (proven twice: `/ajax/sessions`,
   `/ajax/invalidate_session` killed the sessions probing them). Catalogued,
   never called.

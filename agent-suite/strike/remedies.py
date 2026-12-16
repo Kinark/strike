@@ -275,6 +275,12 @@ def for_signal(sig: dict, route: str = "") -> dict:
     label = (sig.get("label") or "").split(" · ")[0]
     key = (sig.get("path") or "").rsplit(".", 1)[-1].split("[", 1)[0]
     detail = sig.get("detail") or ""
+    if rule == "sandbox" and sig.get("sev") != "critical":
+        return _advice("Every object in this list is test-mode. The request went to the "
+                       "live account, which can hold test objects of its own; if an "
+                       "account read like GET /v1/account ever reads TEST, the session "
+                       "itself is a sandbox's.",
+                       look("GET /v1/account", "the account itself says live or test"))
     if rule == "sandbox":
         return _advice("The answer came from the sandbox; its values are test data, "
                        "whatever the request asked for.",

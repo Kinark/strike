@@ -17,6 +17,9 @@ export default [
         fetch: 'readonly', URLSearchParams: 'readonly', Event: 'readonly',
         Node: 'readonly', getSelection: 'readonly', AbortController: 'readonly',
         setTimeout: 'readonly', clearTimeout: 'readonly', queueMicrotask: 'readonly',
+        requestAnimationFrame: 'readonly', matchMedia: 'readonly', CSS: 'readonly',
+        URL: 'readonly', FormData: 'readonly', DOMException: 'readonly',
+        Element: 'readonly', HTMLElement: 'readonly',
       },
     },
     rules: {

@@ -107,6 +107,9 @@ def parse_spec(spec: str) -> tuple[dict, str, str]:
     return ty, observed, comment
 
 
+ONE_OF_RE = re.compile(r"one of: ([a-z0-9_]+(?:, [a-z0-9_]+)+)(?: — |$)")
+
+
 def _leaf(name: str, ty: dict, top: str, req: bool, is_list: bool,
           observed: str = "", note: str = "") -> dict:
     out = {"n": name, "ty": ty["k"], "top": top, "req": req, "list": is_list}
@@ -116,6 +119,9 @@ def _leaf(name: str, ty: dict, top: str, req: bool, is_list: bool,
         out["obs"] = observed
     if note:
         out["note"] = note
+        m = ONE_OF_RE.match(note)
+        if m:       # the published spec's enum, spelled in the note: a choice list
+            out["values"] = [v.strip() for v in m.group(1).split(",") if v.strip()]
     return out
 
 

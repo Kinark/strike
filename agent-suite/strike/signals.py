@@ -70,6 +70,16 @@ COUNT_KEYS = {"disabled_count": HIGH, "new_count": MEDIUM, "unanswered_count": H
 # routes whose whole answer is a notice: any content in them is a signal
 NOTICE_ROUTE = re.compile(r"/(alert|alerts|notices?|incidents|banner|account_status_banner)(/|$|_)")
 
+# objects whose keys are flag names: their `…_blocked: true` is a flag's value
+# (78 findings from one feature-flag answer in the full read of 2026-12-15)
+FLAG_TABLES = {"evaluated_feature_flags"}
+FLAG_TABLE_MIN = 24
+
+# lists of options Stripe says are not available, each with its reason
+# (`GET /v1/valid_ua_configs` → invalid_configs[n].disabled_reason): a catalog of
+# what cannot be chosen, not something that was switched off
+OPTION_LIST = re.compile(r"(?:^|\.)(?:invalid|unsupported|ineligible|unavailable)_[a-z_]+\[")
+
 MAX_PER_RESPONSE = 200
 MAX_RAW = 4000
 MAX_PATHS = 40
@@ -118,9 +128,20 @@ def scan(route_id: str, status: int, liveness: str, body) -> list[dict]:
 
     # -- transport-level facts --------------------------------------------
     if liveness == "test":
-        add(CRITICAL, "This answer came from the sandbox, not the live account",
-            "The response carries test-mode markers. Treat every value in it as test data.",
-            "", "sandbox")
+        # the alarm is a sandbox answering for the account: any gateway answer
+        # (Bearer there answers the sandbox) or a REST object that is itself
+        # test-mode. A REST list whose items are all test-mode is a fact about
+        # those objects (the full read of 2026-12-15: crypto onramp parties)
+        gateway = route_id.split("?")[0].split(" ")[-1].startswith("/graphql")
+        whole = isinstance(body, dict) and body.get("livemode") is False
+        if gateway or whole:
+            add(CRITICAL, "This answer came from the sandbox, not the live account",
+                "The response carries test-mode markers. Treat every value in it as test data.",
+                "", "sandbox")
+        else:
+            add(MEDIUM, "Only sandbox objects in this list",
+                "Sent to the live account; every object in the answer is test-mode.",
+                "", "sandbox")
     if status == 403:
         add(INFO, "Permission-gated for this login", _error_message(body), "", "http")
     elif status == 404:
@@ -139,6 +160,14 @@ def scan(route_id: str, status: int, liveness: str, body) -> list[dict]:
             _short(first.get("message", "") if isinstance(first, dict) else first),
             "errors", "graphql")
         return _advised(_grouped(out), route_id)
+
+    if isinstance(body, dict) and isinstance(body.get("errors"), list) and body["errors"]:
+        first = body["errors"][0]
+        n = len(body["errors"])
+        add(INFO, f"Answered in part, with {n} error{'s' if n != 1 else ''}",
+            _short(first.get("message", "") if isinstance(first, dict) else first),
+            "errors", "graphql")
+        body = {k: v for k, v in body.items() if k != "errors"}
 
     if NOTICE_ROUTE.search(route_id.split("?")[0]):
         items = _notice_items(body)
@@ -256,17 +285,31 @@ def _reason_family(val) -> str:
     return text.split(":", 1)[0] if ":" in text else _short(text, 80)
 
 
-def _reason_sev(reason: str, on_capability: bool) -> str:
-    """How loud a disabled_reason is. The account itself disabled is critical
-    whatever the reason; one capability of many is critical only when it is past
-    due, and a payment method Stripe is still onboarding is not an alarm (seven
-    criticals for minor payment methods buried the account's own restriction)."""
-    if not on_capability or reason == "requirements.past_due":
+def _reason_sev(reason: str, scope: str) -> str:
+    """How loud a disabled_reason is, by what it disables (`account`,
+    `capability` or `other`). The account itself disabled is critical whatever
+    the reason; one capability of many is critical only when it is past due, and
+    a payment method Stripe is still onboarding is not an alarm (seven criticals
+    for minor payment methods buried the account's own restriction). Any other
+    object (a configuration Stripe lists as invalid, a payment-method setting)
+    is worth a look: the full read of 2026-12-15 found a reference table of
+    configurations ranked critical, five times."""
+    if scope == "account":
         return CRITICAL
+    if reason == "requirements.past_due":
+        return CRITICAL if scope == "capability" else HIGH
+    if scope == "other":
+        return MEDIUM
     if reason.startswith(("pending.", "rejected.unsupported_business")) \
             or reason == "requirements.pending_verification":
         return MEDIUM
     return HIGH
+
+
+def _is_flag_table(node: dict) -> bool:
+    """A map of many booleans and nothing else is a table of flags or settings
+    (feature-flag evaluations hold ~1,000), not an object with a state."""
+    return len(node) >= FLAG_TABLE_MIN and all(isinstance(v, bool) for v in node.values())
 
 
 def _walk(node, path: str, parents: list, add, depth: int) -> None:
@@ -280,8 +323,10 @@ def _walk(node, path: str, parents: list, add, depth: int) -> None:
     if not isinstance(node, dict):
         return
 
-    owner = _owner(parents + [node], path)
     obj = node.get("object") if isinstance(node.get("object"), str) else ""
+    if obj in FLAG_TABLES or _is_flag_table(node):
+        return      # flag names, not states: `…_disabled: true` is a setting here
+    owner = _owner(parents + [node], path)
     # a bare `status` only speaks for an object that is one: it has an id or
     # an object type, or sits at the top of the response
     is_object = bool(obj or node.get("id")) or path.count(".") == 0
@@ -295,7 +340,7 @@ def _walk(node, path: str, parents: list, add, depth: int) -> None:
             sev, label = REQUIREMENT_LISTS[key]
             add(sev, f"{label}: {len(val)} requirement{'s' if len(val) != 1 else ''}",
                 _short(val), here, "requirements", owner)
-        elif key == "disabled_reason" and val:
+        elif key == "disabled_reason" and val and not OPTION_LIST.search(here):
             reason = _reason_family(val)
             on_cap = "capabilit" in here or any(
                 isinstance(p, dict) and p.get("object") == "capability" for p in parents + [node])
@@ -304,12 +349,17 @@ def _walk(node, path: str, parents: list, add, depth: int) -> None:
             # default subject), so its own reason says what it disables
             subject = "Account disabled" if not on_cap and owner.startswith("acct_") \
                 else "Disabled"
-            add(_reason_sev(reason, on_cap), f"{subject}: {reason}", "", here,
+            on_acct = not on_cap and (owner.startswith("acct_") or any(
+                isinstance(p, dict) and p.get("object") == "account" for p in parents + [node]))
+            scope = "capability" if on_cap else "account" if on_acct else "other"
+            add(_reason_sev(reason, scope), f"{subject}: {reason}", "", here,
                 "disabled_reason", owner, codes=[reason])
         elif key == "current_deadline" and val:
             add(HIGH, "Deadline set", _day(val), here, "deadline", owner)
         elif key == "errors" and isinstance(val, list) and val and \
-                all(isinstance(e, dict) for e in val):
+                all(isinstance(e, dict) and "requirement" in e for e in val):
+            # Stripe's requirement errors are {code, reason, requirement}; other
+            # `errors` lists (error groups, a gateway's own) are not verification
             add(HIGH, f"{len(val)} verification error{'s' if len(val) != 1 else ''}",
                 _short([e.get("reason") or e.get("code") or "" for e in val]),
                 here, "errors", owner,

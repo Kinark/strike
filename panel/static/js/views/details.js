@@ -1,107 +1,124 @@
-// details.js — "Your details": the facts Stripe's forms keep asking for,
-// kept once so every form can be filled from them.
+// details.js — the facts Stripe's forms keep asking for, typed once and
+// offered to every form. Stored on this machine (0600); government ids, tax
+// ids and bank numbers are never kept.
 
-import { api } from '../api.js';
 import { h, mount } from '../dom.js';
-import { fmtAge, plural } from '../lib.js';
+import { get, post, isAbort } from '../api.js';
 import { store } from '../store.js';
-import { fill, problem } from '../ui/states.js';
-import { pageHead } from './shared.js';
+import { plural } from '../lib/format.js';
+import { note, waiting, button, pageHead } from '../ui/parts.js';
 
-export function details(root, _route, signal) {
+/** @typedef {import('../main.js').Ctx} Ctx */
+/** @typedef {import('../types.js').Details} Details */
+
+/** @param {Ctx} ctx */
+export function render(ctx) {
+  ctx.crumbs([{ text: 'Your details' }]);
+  ctx.title('Your details');
   const body = h('div');
-  document.title = 'Your details · Account panel';
-  root.append(pageHead('Your details',
-    'Stripe asks for the same facts in form after form. Keep them here once and every form in the panel offers to fill itself from them. They are stored in one file on this computer (panel/local/details.json, readable only by you) and leave it only inside a request you have reviewed. Government ids, tax ids and bank numbers are deliberately not kept.'),
-  body);
+  const status = h('p', { class: 'details__status', role: 'status' });
+  mount(ctx.page, pageHead({
+    kicker: 'Your details',
+    title: 'Typed once, offered to every form',
+    lede: 'Business name, addresses, support contacts, the representative: each form field that asks for one of these gets a "Use your details" next to it. Kept in a file only you can read. Government ids, tax ids and bank numbers are never kept.',
+  }), body);
 
-  const paint = (data, proposed) => {
-    const values = { ...data.values, ...(proposed ?? {}) };
-    const inputs = new Map();
-    const status = h('p', { class: 'form-status', role: 'status' },
-      proposed
-        ? `Filled ${plural(Object.keys(proposed).length, 'field')} from your live account. Nothing is saved until you save.`
-        : (data.updated ? `Saved ${fmtAge(data.updated, Date.now())}.` : 'Nothing saved yet.'));
-    const sections = new Map();
-    for (const f of data.schema) {
-      if (!sections.has(f.section)) sections.set(f.section, []);
-      sections.get(f.section).push(f);
+  /** @type {Details | null} */
+  let doc = null;
+  /** @type {Record<string, string>} */
+  let values = {};
+  /** @type {Record<string, string>} */
+  let proposed = {};
+
+  async function load() {
+    const signal = ctx.load();
+    mount(body, waiting('Opening your details'));
+    try {
+      doc = /** @type {Details} */ (await get('details', {}, signal));
+      values = { ...doc.values };
+      paint();
+    } catch (e) {
+      if (isAbort(e)) return;
+      mount(body, note('bad', e instanceof Error ? e.message : String(e)));
     }
-    const collect = () => {
-      const out = {};
-      for (const [key, input] of inputs) if (input.value.trim()) out[key] = input.value.trim();
-      return out;
-    };
-    const forget = h('button', { class: 'btn btn-danger-quiet', type: 'button' }, 'Forget these details');
-    let armed = false;
-    forget.addEventListener('click', async () => {
-      if (!armed) {
-        armed = true;
-        forget.textContent = 'Delete the saved file — click again to confirm';
-        return;
-      }
-      try {
-        await api.clearDetails();
-        load();
-      } catch (e) {
-        mount(status, e.message);
-      }
-    });
-    const form = h('form', {
-      class: 'form', novalidate: true,
-      onsubmit: async (e) => {
-        e.preventDefault();
-        try {
-          const saved = await api.saveDetails(collect());
-          mount(status, `Saved ${plural(Object.keys(saved.values ?? collect()).length, 'field')}.`);
-        } catch (err) {
-          mount(status, `Not saved: ${err.message}`);
-        }
-      },
-    },
-    [...sections].map(([name, fields]) => h('fieldset', { class: 'group' },
-      h('legend', null, name),
-      h('div', { class: 'fields' }, fields.map((f) => {
-        const id = `d-${f.key}`;
-        const input = h('input', {
-          id, class: 'in', type: 'text', autocomplete: 'off', spellcheck: 'false',
-          value: values[f.key] ?? '',
-        });
-        inputs.set(f.key, input);
-        return h('div', { class: 'field' + (proposed && f.key in proposed ? ' field-dirty' : '') },
-          h('label', { class: 'field-label', for: id }, f.label), input);
-      })))),
-    h('div', { class: 'form-actions' },
-      h('button', { class: 'btn btn-primary', type: 'submit' }, 'Save your details'),
-      h('button', {
-        class: 'btn', type: 'button',
-        onclick: async (ev) => {
-          const btn = ev.currentTarget;
-          btn.disabled = true;
-          mount(status, 'Reading your account…');
+  }
+
+  const dirty = () => !!doc && JSON.stringify(Object.entries(values).filter(([, v]) => v.trim()).sort())
+    !== JSON.stringify(Object.entries(doc.values).sort());
+
+  function paint() {
+    if (!doc) return;
+    const d = doc;
+    /** @type {Map<string, {key: string, label: string}[]>} */
+    const sections = new Map();
+    for (const f of d.schema) {
+      if (!sections.has(f.section)) sections.set(f.section, []);
+      sections.get(f.section)?.push(f);
+    }
+    const saveBtn = button({ variant: 'primary', type: 'submit', label: 'Save', disabled: !dirty() });
+    const syncSave = () => { saveBtn.disabled = !dirty(); };
+    const nProposed = Object.keys(proposed).length;
+    mount(body,
+      h('div', { class: 'details__bar' },
+        h('p', { class: 'muted' }, d.updated ? `${plural(Object.keys(d.values).length, 'fact')} kept, saved ${d.updated.replace('T', ' ').replace('Z', ' UTC')}.` : 'Nothing kept yet.'),
+        h('span', { class: 'details__acts' },
+          button({ variant: 'quiet', icon: 'refresh', label: 'Propose them from the live account', onclick: seed }),
+          Object.keys(d.values).length ? button({ variant: 'quiet', label: 'Forget them all', onclick: clearAll }) : null)),
+      nProposed ? note('carbon', `${plural(nProposed, 'value')} proposed from the live account, marked below. Nothing is kept until you save.`) : null,
+      h('form', {
+        class: 'details', onsubmit: async (/** @type {Event} */ e) => {
+          e.preventDefault();
+          saveBtn.disabled = true;
           try {
-            const seeded = await api.seedDetails(store.account);
-            if (signal.aborted) return;
-            const have = collect();
-            const fresh = {};
-            for (const [k, v] of Object.entries(seeded.values)) {
-              if (v !== '' && v !== null && !have[k]) fresh[k] = v;
-            }
-            if (Object.keys(fresh).length) mount(body, paint({ ...data, values: have }, fresh));
-            else mount(status, 'Every field your live account can fill already has a value.');
-          } catch (e) {
-            mount(status, problem(e));
-          } finally {
-            btn.disabled = false;
+            doc = /** @type {Details} */ (await post('details', { values }));
+            values = { ...doc.values };
+            proposed = {};
+            paint();
+            status.textContent = 'Saved.';
+          } catch (err) {
+            status.textContent = `Not saved: ${err instanceof Error ? err.message : String(err)}`;
+            syncSave();
           }
         },
-      }, 'Fill empty fields from my live account'),
-      forget),
-    status);
-    return form;
-  };
+      },
+      [...sections].map(([sec, fields]) => h('fieldset', { class: 'group' },
+        h('legend', { class: 'group__legend' }, sec),
+        h('div', { class: 'group__fields' }, fields.map((f) => h('div', { class: 'field', dataset: { proposed: String(f.key in proposed && proposed[f.key] === values[f.key]) } },
+          h('label', { class: 'field__label', for: `d-${f.key}` }, f.label, h('code', { class: 'field__wire' }, f.key)),
+          h('input', {
+            class: 'input', id: `d-${f.key}`, value: values[f.key] ?? '', autocomplete: 'off',
+            oninput: (/** @type {Event} */ e) => { values[f.key] = /** @type {HTMLInputElement} */ (e.target).value; syncSave(); },
+          }),
+          f.key in proposed && proposed[f.key] === values[f.key] ? h('p', { class: 'field__hint' }, 'Proposed from the live account.') : null))))),
+      h('div', { class: 'form__foot' }, status, h('span', { class: 'form__foot-end' }, saveBtn))));
+  }
 
-  const load = () => fill(body, () => api.details(signal), (data) => paint(data, null), signal);
+  async function seed(/** @type {Event} */ e) {
+    const b = /** @type {HTMLButtonElement} */ (e.currentTarget);
+    b.disabled = true;
+    status.textContent = 'Reading the account and its people…';
+    try {
+      const r = /** @type {{values: Record<string, string>}} */ (await post('details/seed', { a: store.account }));
+      proposed = {};
+      for (const [k, v] of Object.entries(r.values)) {
+        if (!values[k]) { values[k] = v; proposed[k] = v; }
+      }
+      status.textContent = Object.keys(proposed).length ? '' : 'The live account had nothing your details lack.';
+      paint();
+    } catch (err) {
+      status.textContent = `Not read: ${err instanceof Error ? err.message : String(err)}`;
+      b.disabled = false;
+    }
+  }
+
+  async function clearAll() {
+    if (!doc) return;
+    doc = /** @type {Details} */ (await post('details/clear', {}));
+    values = { ...doc.values };
+    proposed = {};
+    paint();
+    status.textContent = 'Forgotten. The file is gone.';
+  }
+
   load();
-  return null;
 }

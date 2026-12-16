@@ -383,7 +383,8 @@ Design requirements already decided by the brief:
   defaults skipped) and refuses one that could write. Gateway mutations are NEVER sent a replayable
   document — defused to `{ __typename }` with the signature kept (the 2026-12-11 executed-
   writes incident rule); a user-supplied document for a mutation is refused outright.
-  Session-surface routes (12, incl. `/ajax/sessions`, `/ajax/invalidate_session` — each killed
+  The one exception since 2026-12-16 is the hand-verified list (`strike/verified.py`,
+  see "Everything not done"). Session-surface routes (12, incl. `/ajax/sessions`, `/ajax/invalidate_session` — each killed
   a live session during the probe census) are quarantined: catalogued, never called.
   Third-party endpoints catalogued, never called; the transport sends credentials only to
   the Dashboard and `transport.API_HOSTS` (`files.stripe.com`) and refuses any other host.
@@ -632,6 +633,9 @@ Design requirements already decided by the brief:
 
 ### Goal 3 (Panel) — rewritten from the ground up 2026-12-12, decisions of record
 
+(The frontend was written again on 2026-12-15, and the engine gained what it needed:
+see "The panel, written 2026-12-15" below. Where the two disagree, that section wins.)
+
 Igor's brief: the FULL account tree with nothing hidden (capabilities, warnings, API keys),
 Stripe's many forms filled from the same information, and edit / request / cancel / open a
 support case / manage everything. The first panel (six fields of `POST /v1/account`) is gone.
@@ -699,23 +703,311 @@ support case / manage everything. The first panel (six fields of `POST /v1/accou
   Essentials scan: 96 reads in 89 s, 95 × 200, `GET /ajax/saml/settings` 404 (unrouted for
   this account). Gateway variables typed in a form are JSON-parsed where the captured
   request does not show a string (a list variable sent as text is rejected).
-- **Frontend**: vanilla ES modules, zero dependencies, no build; house tokens shared with
-  the portal; strict CSP (`default-src 'self'`, no inline style — CSSOM only). Views:
-  overview, branch, area, route, requirements, details, changes, search. The review is a
-  native `<dialog>` (focus trap/restore free). No page crossfade: a view transition
-  swallows input while it runs and lost a click right after navigation. The browser stores
-  only theme + open sidebar sections; account data and form drafts stay in memory.
-  Numbers of record (Chrome, 1440×900, live server): largest area (555 rows) 47 ms, the
-  990-field form 50 ms, search 33 ms, zero long tasks, zero console errors across every
-  view; no horizontal overflow at 390 px.
-- **Tests**: `agent-suite/tests/test_account.py` (58, no wire: forms, signals, vault,
+- **Frontend** (the 2026-12-12 one, replaced 2026-12-15): vanilla ES modules, zero
+  dependencies, no build; strict CSP (`default-src 'self'`, no inline style, CSSOM
+  only). The review is a native `<dialog>`. No page crossfade: a view transition
+  swallows input while it runs and lost a click right after navigation (kept).
+- **Tests**: `agent-suite/tests/test_account.py` (no wire: forms, signals, vault,
   requirements, tree, and the engine on a recording fake wire — preview, read-only refusal,
   single-use/expired/tampered tokens, interlock, defused mutations, no secret in any
-  result) + `panel/static/tests/lib.test.js` (14). **No write has been sent to a live
-  account by this version**: the send path is verified on the fake wire and, in the
-  browser, with `/api/preview` and `/api/confirm` mocked while the server ran read-only.
+  result). Counts and the panel's own tests: see the 2026-12-15 section.
 - **Gate note**: the person-id fragment this note recorded is scrubbed since 2026-12-15,
   with every other object id (see "Audit, 2026-12-15").
+
+### The panel, written 2026-12-15 — decisions of record
+
+Igor, through the interface-design skill: "Start and finish the panel rewrite." The
+2026-12-12 frontend (a generic blurple, system-font dashboard; the audit's ten parked
+bugs) was removed and written again. The server and engine changed only where the new
+page needed them. No write was sent: the server ran read-only throughout.
+
+- **Direction: "the account file"**, the owner's case file on their own account. The
+  domain words are standing, asks, exhibits, the docket, the carbon copy, the receipt,
+  the register and the atlas.
+  - **Palette** (oklch, in `css/tokens.css` only): paper and blue-black ink, pencil and
+    graphite for secondary text, and one carbon-blue accent. Stamp red is used only for
+    critical, past due and delete, amber for needs-action, and bank-note green for live
+    and on. Dark is the "night file", with the palette emitted twice like the portal's
+    (`[data-theme]` and the media query).
+  - **Type**: three voices. Charter serif for titles and the standing sentence, the
+    system sans for the interface, mono for routes, ids and values. The scale is 1.2
+    from 14 px, and hierarchy is carried by weight and color.
+  - **Spacing and depth**: a 4 px base and workbench density. Depth is drawn with
+    rules, plus one lift shadow for overlays.
+  - **Signature elements**:
+    - stamps (Restricted, Past due, Sent, Unsure, Live, Sandbox);
+    - **exhibits**: every finding cites its route and JSON path, and the citation opens
+      the answer's tree at that path, highlighted;
+    - the review's request as a perforated **carbon copy**;
+    - docket margin marks.
+  - The panel no longer shares the portal's tokens; it is its own world on purpose.
+- **Places** (hash routes; old ones aliased: `b`→file, `a`→atlas,
+  `requirements`→asks, `changes`→register, `search`→find, `overview`→standing):
+  - `#/` Standing;
+  - `#/asks`;
+  - `#/details`;
+  - `#/register`;
+  - `#/file[/<branch>]`;
+  - `#/atlas[/<area>]` (filters: words, method, read already, writes only);
+  - `#/r?id=&args=&at=&tab=&field=` (one route: `at` opens the tree at a path,
+    `field` focuses a form field);
+  - `#/find?q=`, plus a ⌘K / `/` palette over places and routes.
+- **No read without a click.** Opening any page, an exhibit or an outside link sends
+  nothing. The one exception: when the engine holds no answer at all, Standing reads the
+  essentials once. This fixed the parked "an outside link triggers reads".
+- **Standing** (`strike/standing.py`, pure; `Engine.standing()`; in `/api/state`): one
+  sentence and a fact line from five held reads. The five are the account, the balance,
+  the payout pause, the risk banner (its beta version) and the risk account status.
+  Sandbox and non-200 answers are skipped. The Dashboard's own status word leads;
+  otherwise the word is derived.
+- **The docket**: `Engine.attention()` folds the same finding across answers through
+  `health.folded(rows, addr=…)`. The panel records `[route id, args]` in `also`; the
+  agents keep (route, look address). Findings are grouped Needs you / Needs action /
+  Worth a look / Notes. A repeated cause and next step collapses to "Same cause and next
+  step as above".
+- **Scans run three at a time** (`engine.SCAN_WORKERS = 3`, taken in plan order; a stop
+  lets in-flight reads finish; a dead session stops all). The transport's pacer still
+  holds 3 rps for the process. Essentials: 96 reads in about 30 s (39 s on Python 3.9),
+  down from 87–89 s serial.
+- **Asks read only when asked**: `GET /api/requirements` reads nothing.
+  `read=missing` reads the sources never read, and `read=fresh` re-reads all three.
+- **Search ranks like the agents' `find`.** `App.search` uses `nav.Nav.rank`, which
+  weighs trust, intent, landmarks and aliases; the text index is only the fallback.
+  "open a support case" put `/ajax/support_case_merchants` first and now puts
+  `POST /ajax/support/create_case` first. "who can log in" now leads with
+  `GET /ajax/users`. Test-pinned.
+- **One source of truth on the page** (`js/store.js`): state, tree and drafts. One
+  poll clock runs every second while scanning and every ten when idle, and pauses while
+  the tab is hidden. Each answer carries an account generation, so a mid-poll switch
+  drops stale answers. Each view gets one `AbortController`, and the next navigation
+  aborts it (no overlapping loads). A view re-draws only when what it shows moved.
+  A form being edited is never re-drawn; it offers "Start from the new values".
+- **One secret rule** (`lib/format.isSecret`, `maskSecret`) in rows, tree, find, the
+  register and the review. "Show secrets" toggles them all at once, in memory only.
+- **The write path, on the page**:
+  - **The form**: drafts are kept per account, route and path arguments. A field that
+    does not fit its type (`lib/data.fieldProblem`: int, number, bool, map lines,
+    lists) is marked, and the review is refused until it is fixed. An emptied live
+    value is labelled as a clear.
+  - **Big forms**: all 990 fields of `POST /v1/account` render. Above 250 fields they
+    are drawn 40 at a time over frames, because one group can hold hundreds.
+  - **The review**: the changes (was → becomes), the unchanged fields, the twin's age,
+    the carbon copy, then a checkbox. A delete wants the id typed, and the id comes
+    from the preview's new `target` (the path params as previewed), not the live form;
+    this fixed the parked delete bug.
+  - **Closing the review** calls the new `POST /api/discard`, so its token dies.
+  - **An unsure send** shows the Unsure stamp with the engine's own message and the
+    read that tells; it is never shown as "Not sent". The engine records it in the
+    write log as `{status: 0, unsure: true}`.
+  - **Receipts**: a confirm's `unsure` is a message string (`''` when the fate is
+    known), typed that way in `types.d.ts`.
+- **Details**: "Propose them from the live account" (`/api/details/seed`) returns
+  values and saves nothing. It fills only empty fields, and Save stores them.
+- **The audit's parked panel bugs**: all ten were fixed by the rewrite.
+  - the delete confirm (preview `target`);
+  - the mid-poll account switch (generation);
+  - "Not sent" after an uncertain confirm (Unsure);
+  - secret masking (one rule);
+  - a malformed `%` in the hash (`routes.safeDecode`; the page says there is no page
+    there);
+  - the skip link (it focuses `#content`);
+  - focus lost on sidebar rebuild (the index updates counts in place);
+  - overlapping loads (abort per view);
+  - outside links reading (no read without a click);
+  - the review's token (discard).
+- **Typed and checked**: `panel/tsconfig.json` (TypeScript 7, `checkJs`, strict,
+  `noEmit`) over every module, with the server's answers in `static/js/types.d.ts`.
+  `pnpm typecheck` is part of the panel's `check`. Pyright is now clean on
+  `panel/server.py` (the 6 errors it had at HEAD were fixed) and on the engine modules
+  this touched.
+- **Tests**:
+  - panel JS 30 (`static/tests/`: format 9, routes 9, data 12; the old
+    `lib.test.js` 15 is gone with its module);
+  - **`panel/tests/test_server.py`** (15, new: the panel server had no tests). It runs
+    the real server on a loopback port with the suite's fake wire. It covers: the
+    Host, cross-site and `X-Panel` gates and the CSP; paths out of `static/`; bad
+    bodies; that opening pages sends nothing; requirements read modes; search limit
+    and ranking; a read that returns no secret; read-only confirm 403; discard; send
+    once and the register; unsure on a timeout.
+  - `test_account` 58 → 68 (standing, a three-at-a-time scan, stop, the fold, preview
+    `target`, discard, unsure on 502 and timeout). Suite total 383 (69 + 79 + 68 + 55
+    + 31 + 33 + 48).
+  - Mutation checks: one worker fails the scan test; no Host gate, no discard, reading
+    regardless, or no ranker each fails its server test.
+  - Every new test passes on `/usr/bin/python3` 3.9.6, and the server ran live on it.
+- **Numbers of record** (Chrome 153, 1440×900, live server, reads only):
+  - the 554-row `account` area in 21 ms;
+  - `POST /v1/account` opens with 173 fields in 17–19 ms; "show the other 817" paints
+    in 5–10 ms and completes 990 in about 250 ms with **zero** long tasks (one 59 ms
+    task before the field-split drawing);
+  - Standing (26 docket items) in 20 ms;
+  - the `GET /v1/account` tree in 15 ms;
+  - find in 10–17 ms.
+  - Zero console errors over every view in Chrome (light and dark) and Firefox.
+  - No horizontal overflow at 390 px on any view, the 990-field form and the review
+    included. The drawer makes the desk `inert` and Esc restores focus.
+  - The accessibility tree was read: landmarks are present and every control is named.
+    Method badges speak "GET", not "GETGET".
+- **Not verified** (that day): Safari, a live screen-reader pass, several accounts
+  live, the panel under `--allow-writes` against a live account (no write was sent),
+  and the file upload form. All but the live send and the screen reader were done
+  the next day: see "Everything not done".
+
+### Everything not done, 2026-12-16 — decisions of record
+
+Igor, after the panel rewrite's report: "doneverything not done". That list was a
+live write, file uploads in the panel, gateway mutations, Safari, a screen-reader
+pass and a second account. Two of them stay his call or his hands: a live write
+(and the first live upload) on an account under review is his explicit order, and
+a live VoiceOver pass would take over his speakers and keyboard. A second live
+account is impossible: the only other account his login sees is the off-limits SRC
+one. Everything up to those points was built and driven. **No write was sent to a
+live account.**
+
+- **Verified gateway mutations** (Next task 1, the shape decided 2026-12-12):
+  - `agent-suite/strike/verified.py`, a checked-in list. Each `Mutation` carries its
+    route, root field, a document written by hand, its `Var`s (name, GraphQL type,
+    label, required, enum values, the read that lists ids), what it does, the
+    mutation that undoes it, and the read that shows the object afterwards
+    (`after`). Two today: `AcknowledgeHealthInsightMutation` and its undo,
+    `ClearHealthInsightSuppressionMutation`. They were chosen because they have no
+    REST twin and change only what the Dashboard shows. Their enums were checked
+    against `schemas.graphql` §1 (`mhns_write`). The live account has no health
+    insights (`ListHealthInsightsQuery` answered an empty list), so neither has been
+    sent live.
+  - `call_builder.build(verified=True)` sends the listed document with only its
+    checked variables (unknown, missing, non-text and out-of-enum values are refused;
+    `v2Context` is injected). A listed route with a user document, an unlisted
+    route asked as verified, or a variable the document does not declare is refused.
+    Everything else stays defused, exactly as before.
+  - **One write path**: the engine previews a listed mutation like a REST write
+    (`_preview_verified`: the variables as changes, the `after` read re-read as the
+    twin, a single-use token bound to the exact body, and `target` = the id
+    variables), and `_confirm_verified` arms the interlock for that body, sends once
+    and re-reads. Agents use `dry_run` then `confirm`, and the card, guide and skill
+    say "verified". The suite and the panel share the list: the suite was not left
+    defused-only, because one rule in one place beats two.
+  - The panel types the target id at the confirm (the decided shape: `--allow-writes`
+    **and** an id typed). Its form shows enum choices, links the read that lists
+    ids, and shows the undo; the carbon copy shows the document and variables.
+- **Gateway previews carry their headers.** Before, a gateway preview had none, and
+  the panel's carbon copy of a mutation was a bare URL. `redact` keeps
+  `Authorization: STRIPE-V2-SIG` visible, because it is a literal and the one header
+  a reader must see (the sandbox trap); cookie, session key and csrf stay redacted.
+- **File uploads in the panel** (Next task 4):
+  - `upload.from_bytes(part, filename, data)` shares `load()`'s checks (empty
+    refused, type by name, then by magic bytes). The filename is reduced to its last
+    segment, control characters are stripped, and it is capped at 200 characters.
+  - `POST /api/upload` on the panel server takes the raw bytes
+    (`application/octet-stream`, `Content-Length` required, ≤ `upload.MAX_BYTES`,
+    32 MiB), behind the same gates, and previews `POST /v1/files` with `files=`.
+    The engine keeps only the newest upload preview, so a second pick drops the
+    first one's bytes.
+  - The page (`ui/upload.js`): a drop zone over a real file input, the 15 published
+    purposes as a select, the review's file card (name, type, size, SHA-256, never
+    bytes), and a receipt with the `file_…` id and a copy button. Asks that want a
+    document link to the upload with its purpose (`lib/data.uploadPurposeFor`).
+- **Opening a write reads nothing.** `node()` used to read the write's twin on open;
+  now the form offers "Read it and start from them".
+- **The full read, start to finish** (Next task 4's last open item), live and
+  read-only: **1,879 reads in 644 s, 0 transport errors** (1,705 × 200, 61 × 400,
+  15 × 404, 1 × 403). It found what only scale shows, all fixed in the engine, so
+  agents get it too:
+  - The three gateway addresses with no operation (`POST /graphql`,
+    `/graphql/multiregion`, `/graphql/onlinelz`) were planned as reads, and the
+    write interlock refused each. They are now kind `gateway`
+    (`tree.is_gateway_itself`), listed and never called; a full read is 1,876.
+  - **The scanner flooded.** Critical went from 3 to 10 and high from 15 to 210:
+    - 78 "flags" came from one feature-flag answer (`flag_x_disabled: true` names a
+      flag). `evaluated_feature_flags` objects, and any map of 24 or more
+      booleans, are flag tables now.
+    - 109 GraphQL errors were called "verification errors". A verification error
+      now needs `requirement` in each item. A gateway answer with data and errors
+      becomes one info note, "Answered in part".
+    - A reference list of invalid configurations ranked critical five times. A
+      `disabled_reason` inside a list of options Stripe says are unavailable
+      (`invalid_…`, `unsupported_…`, `ineligible_…`, `unavailable_…`: the
+      `signals.OPTION_LIST` rule) is no finding at all. Any other is graded by
+      scope: the account critical; a capability as before; any other object
+      "worth a look", or high when past due.
+    - Re-scanning the 1,785 stored answers with the new rules: critical 7 (the
+      account's own restriction, seen through two routes), high 27.
+    - **The full read again, on the fixed engine**: 1,876 reads in 633 s, 0 errors,
+      nothing refused by the interlock (1,705 × 200, 61 × 400, 15 × 404, 1 × 403).
+      After folding: critical 3 (the account's own disabled reason, payouts
+      disabled, the past-due ask), high 23, medium 14. The option-list rule came
+      after this read; re-scanning its answers drops five more medium findings. All 374 notes are about
+      reading (318 answers with GraphQL errors, 56 refused, unrouted or gated), so
+      Standing shows them as one line and its Notes section stays empty.
+  - **Liveness**: `transport.liveness(body, gateway)` decides by `wksp_` ids only for
+    gateway answers, and a live id wins over a test one. Two REST answers that only
+    *name* a sandbox (`GET /v1/sandboxes/fallback`, the Dashboard's preload) had
+    read TEST. A sandbox finding is critical for a gateway answer or a REST object
+    that is itself test-mode. A REST list of nothing but test objects (the crypto
+    onramp parties) is "worth a look", with advice to read `GET /v1/account`.
+  - Standing counts the findings about reading (refused, not routed, gated, GraphQL
+    errors: 850 of 896 after a full read) in one line (`lib/data.readingFacts`), and
+    the Notes fold is built when it is first opened.
+- **Driven in a browser on a fake wire** (`/tmp` script: the real panel server, two
+  accounts, writes on, `PanelWire` plus a gateway). This covered a write sent once
+  with its receipt, an upload (multipart to `files.stripe.com`, the `file_…` id),
+  the verified mutation (the typed id, the document on the carbon copy), a delete
+  (the typed id), a forced 502 (Unsure, "Sent once, outcome unknown"), and an
+  account switch in the middle of a read (account two shows "Not read yet", with
+  nothing stale). Chrome drove all of it; Firefox drove the upload and the verified
+  mutation with its typed id (zero page errors).
+- **Review fixes found that way**:
+  - **Receipts are retitled** (Sent once, Uploaded once, Refused by Stripe, Not sent,
+    Sent once, outcome unknown).
+  - **"Not sent" only for a refusal before sending** (400, 401, 403, 404, 409, 422).
+    A dropped connection or a server error after the confirm is Unsure.
+  - **A table with nothing to compare** (an upload, a mutation's variables) has two
+    columns, Field and Sent as.
+  - **Small fixes**:
+    - "Continue from the new live values" appears only after a re-read; otherwise
+      the button says Done.
+    - "Mode unmarked" replaces a bare "Unmarked", with a title explaining it.
+    - A gateway write's badge says MUT and is named "GraphQL mutation"
+      (`parts.rowMethod`).
+    - Enum choices are humanized, with words like PCI, APK, Wi-Fi and DBA keeping
+      their spelling (`format.WORD_FORM`).
+    - The verification record reads as one sentence (`format.checkedLine`).
+    - The state refreshes after every read and send.
+- **WebKit, Chrome and axe** (`/tmp` Playwright script: WebKit 27.2, Chrome for
+  Testing, axe-core with WCAG 2.2 AA and best practice; 16 views at 1440 px in light
+  and dark, and at 390 px). It found:
+  - Text in `--faint` failed contrast (2.55:1), as did `--graphite` on shaded
+    surfaces (4.22:1). Light `--graphite` went 0.55 → 0.51 (≥ 5:1 on every paper and
+    wash), dark 0.64 → 0.67, and light `--amber` 0.55 → 0.52. `--faint` is for rules
+    and marks only, never text.
+  - The Find button's label dropped its visible ⌘K (`label-content-name-mismatch`).
+    It is named by its own text now, with the shortcut in `aria-keyshortcuts`, and
+    the text stays readable to a screen reader at 390 px.
+  - WebKit's native select is 22 px and ignores `min-height`. Selects are drawn
+    (`appearance: none`, a two-gradient chevron that takes the theme). JSON tree
+    heads are at least 24 px (WCAG 2.5.8).
+  - `scroll-padding-bottom` keeps a focused field clear of the form's sticky foot
+    (WCAG 2.4.11).
+  - After the fixes, **zero axe violations, zero console errors, zero horizontal
+    overflow and zero long tasks on every view in both engines and both themes**,
+    on the fake server and the live read-only one. Two notes remain. A deliberately
+    malformed hash logs the browser's own 404 resource line. On the live
+    990-field form, WebKit's axe flags two selects partly under the sticky foot at
+    scan time; with the scroll padding, keyboard focus is not obscured.
+- **Tests**:
+  - suite 405: `test_account` 70 (+2: a full read does not flood; compartment ids
+    decide only a gateway answer) and `test_verified` 20 (new, in the package's
+    `test` script). Both were mutation-checked: removing the flag tables, or the
+    gateway-only liveness, fails them.
+  - `test_fix` gained the list-of-test-objects advice.
+  - panel server 24 (+9: two accounts, uploads, verified mutations through the
+    server, the typed target).
+  - panel JS 34 (+4: `readingFacts`, the gateway kind, `checkedLine`, word forms).
+- **Prepared, not sent**: a dry-run of the first live write through the panel,
+  read-only. It is `POST /v1/account` with `metadata[strike_panel_check]=1`, one
+  invisible metadata key, cleared by a second write with an empty value. The preview
+  re-read the account (200) and showed one change and the exact request. It waits
+  for Igor's order (Next task 2).
 
 ### The one engine — decided 2026-12-14, steps 1–3 of 4 done
 
@@ -1075,11 +1367,12 @@ findings are parked, unfixed, at the end of this section). No live Stripe call w
   - **Not covered by tests**: the tool-level tests' fake transport has a no-op `armed()`,
     so `test_nav` never exercises the real interlock (`test_account` and the reviewer's
     harness do).
-- **Parked (panel, per Igor)**: the delete confirm compares against the live form, not
+- **Parked (panel, per Igor)**, all fixed by the 2026-12-15 rewrite (see "The panel,
+  written 2026-12-15"): the delete confirm compared against the live form, not
   the previewed arguments. A mid-poll account switch. "Not sent" shown after an
-  uncertain confirm. Secret masking differs across Find, Changes and JSON. A malformed `%`
-  in the hash blanks the page. The skip link goes to the overview. A sidebar rebuild drops
-  focus. Loads overlap. An outside link triggers reads. Closing the review keeps its token.
+  uncertain confirm. Secret masking differed across Find, Changes and JSON. A malformed `%`
+  in the hash blanked the page. The skip link went to the overview. A sidebar rebuild dropped
+  focus. Loads overlapped. An outside link triggered reads. Closing the review kept its token.
 - **For Igor**:
   - The repo has no root README and no LICENSE, though `plugin.json` says MIT. Both
     added 2026-12-15; see "README and license" below.
@@ -1503,37 +1796,27 @@ de-personalization rule), and the owner can put his name there himself.
 
 Ordered. Each one says what is decided and what is not.
 
-1. **Gateway mutations sendable from the panel** — Igor: yes, next session (2026-12-12).
-   Today all 758 are shown and never sent, because replaying a captured mutation document
-   executed real writes. The shape to build: a checked-in allowlist of mutations whose
-   document has been verified by hand (operation, the exact document, which variables the
-   form may set), one mutation at a time; everything not on the list stays display-only.
-   A listed mutation goes through the same preview → token → confirm path as REST, the
-   interlock is armed for that exact document + variables, and it needs both
-   `--allow-writes` and an id-typed confirmation. Start from the mutations that have no
-   REST equivalent and that the account actually needs; never bulk-enable. The suite's
-   defusal rule (`call_builder`) is shared with the MCP tools — decide there whether the
-   suite gets the same allowlist or stays defused.
-2. **The first live write through the new panel** — only on Igor's explicit order, one
-   harmless field, to prove the send path end to end (it is proven on a fake wire and a
-   mocked browser flow only).
+1. ~~Gateway mutations sendable from the panel~~ — done 2026-12-16 for the agents and
+   the panel alike: see "Everything not done". **Next**: add mutations to
+   `strike/verified.py` one at a time, each with its document checked against the
+   schema by hand and its undo named, starting from what the account actually needs.
+   Never bulk-enable. 756 stay display-only.
+2. **The first live write through the new panel** — only on Igor's explicit order. It
+   is prepared: `POST /v1/account` `metadata[strike_panel_check]=1`, then the same
+   key emptied to clear it (dry-run shown, read-only). The first live upload and the
+   first live verified mutation are his order too.
 3. ~~A private id fragment in the public data~~ — done 2026-12-15 (Igor: "fix any and
    everything"), wider than the person id: see "Audit, 2026-12-15". The old history
    that still held them is gone: the repo restarted from one root commit the same day
    (see "A fresh history"). Before any push, sweep again:
    `git ls-files -z | xargs -0 python3 -I tools/gate.py`.
-4. **Panel gaps known today**: no file upload. The suite uploads since 2026-12-14
-   (`POST /v1/files`, see Goal 2 "Files"), but the panel shows that route as kind
-   `upload` and offers no form for it. The engine already binds file digests into the
-   preview token and the interlock key (step 2); a panel upload form needs the picker
-   and the server route, and Igor's order for the first live send. Until then, requirements that want a document can be seen but
-   not answered from the panel. The full 1,783-route "read everything"
-   scan has been run per area but not start to finish; account switching is built and
-   test-covered but only one account has been configured live; only Chrome was driven
-   (Firefox, Safari and a screen-reader pass are still to do); the Safari cookie reader is
-   exercised by the suite, not by the panel. `panel/README.md` still says
-   `session.browser` is "`firefox` or `safari`"; since "Which browser" it is `auto` or
-   any browser's name. Left as it was because Igor parked the panel.
+4. **Panel gaps known today**:
+   - No live send yet (task 2).
+   - No live screen-reader pass: axe is clean in WebKit and Chrome, and the
+     accessibility tree has been read, but VoiceOver needs Igor at the machine.
+   - Safari the app has not been driven (WebKit through Playwright has).
+   - Only one real account is configured (two fake ones were driven).
+   - The Safari cookie reader is exercised by the suite, not by the panel.
 5. **Left on the account from the 2026-12-12 incident** (unchanged, all awaiting Igor's
    per-item go-ahead): see the last bullet of Goal 1.
 6. ~~The transport resends writes~~ — done 2026-12-14 on Igor's go-ahead: every write
@@ -1575,7 +1858,7 @@ Ordered. Each one says what is decided and what is not.
     2026-12-14) and gate-clean end to end.
   - `pnpm check` = tests + lint per package (`node --test` + ESLint 10 flat config —
     `.mjs` config for the portal, plain `.js` for the panel; runtime stays
-    dependency-free). The suite's `test` also runs `tests/test_account.py` (the account
+    dependency-free; the panel's `check` also runs `tests/test_server.py` and `tsc`). The suite's `test` also runs `tests/test_account.py` (the account
     layer the panel uses), `tests/test_many.py` (many reads at once), `tests/test_fix.py`,
     `tests/test_agent.py` and `tests/test_login.py` (a new user's first contact); each
     imports `tests/_guard.py` first, so none can reach a real browser or Stripe.

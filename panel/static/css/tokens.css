@@ -1,124 +1,157 @@
-/* tokens.css — the only place values live. The palette, type scale and
-   spacing are the house language, kept in step with portal/css/tokens.css so
-   the docs and the panel read as one product. */
+/* tokens.css — the only place values live. The panel is the owner's account
+   file: paper, blue-black ink, pencil for what supports, carbon blue for what
+   acts, and a red stamp kept for what is past due or destroys something. */
 
 :root {
-  --bg: #f6f7f9;
-  --surface: #fff;
-  --surface-2: #eef0f4;
-  --surface-3: #e6e8ee;
-  --text: #17191f;
-  --muted: #565d6b;
-  --faint: #626a76;
-  --line: #e3e6eb;
-  --line-strong: #c9cdd4;
-  --accent: #635bff;
-  --accent-strong: #4c45e6;
-  --accent-ink: #fff;
-  --accent-soft: color-mix(in srgb, var(--accent) 10%, transparent);
-  --focus-ring: 0 0 0 2px var(--surface), 0 0 0 4px color-mix(in srgb, var(--accent) 70%, transparent);
-
-  --get: #0a7d4b;
-  --post: #a25a08;
-  --put: #095ab5;
-  --delete: #c02937;
-
-  --ok: #0a7d4b;
-  --warn: #96660a;
-  --bad: #c02937;
-  --info: #095ab5;
-
-  --ok-soft: color-mix(in srgb, var(--ok) 11%, transparent);
-  --warn-soft: color-mix(in srgb, var(--warn) 13%, transparent);
-  --bad-soft: color-mix(in srgb, var(--bad) 10%, transparent);
-  --info-soft: color-mix(in srgb, var(--info) 10%, transparent);
-
-  --font-ui: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, Roboto, sans-serif;
-  --font-mono: ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Consolas, monospace;
-
-  --fs-11: 0.6875rem;
-  --fs-12: 0.75rem;
-  --fs-13: 0.8125rem;
-  --fs-14: 0.875rem;
-  --fs-15: 0.9375rem;
-  --fs-17: 1.0625rem;
-  --fs-22: 1.375rem;
-  --fs-28: 1.75rem;
-
-  --s-1: 4px;
-  --s-2: 8px;
-  --s-3: 12px;
-  --s-4: 16px;
-  --s-5: 24px;
-  --s-6: 32px;
-  --s-7: 48px;
-
-  --r-lg: 8px;
-  --r-md: 6px;
-  --r-sm: 4px;
-
-  --sidebar-w: 272px;
-  --topbar-h: 52px;
-  --measure: 68ch;
-
-  --t-fast: 120ms;
-  --t-med: 200ms;
-  --ease: cubic-bezier(0.2, 0, 0.4, 1);
-  --shadow-pop: 0 12px 32px rgba(0, 0, 0, 0.16), 0 2px 8px rgba(0, 0, 0, 0.10);
-
   color-scheme: light;
+
+  /* paper: one hue, lightness steps only */
+  --paper: oklch(0.985 0.006 85);
+  --paper-sunk: oklch(0.963 0.008 85);
+  --paper-shade: oklch(0.952 0.01 85);
+  --paper-raised: oklch(0.996 0.003 85);
+
+  /* ink: text in four tiers */
+  --ink: oklch(0.24 0.03 262);
+  --pencil: oklch(0.42 0.022 262);
+  --graphite: oklch(0.51 0.016 262);   /* ≥ 5:1 on every paper and wash */
+  --faint: oklch(0.7 0.01 262);        /* rules and marks only: never text */
+
+  /* rules: the only depth on paper */
+  --rule: color-mix(in oklch, var(--ink) 10%, transparent);
+  --rule-strong: color-mix(in oklch, var(--ink) 18%, transparent);
+  --rule-ink: color-mix(in oklch, var(--ink) 55%, transparent);
+
+  /* carbon: links, the primary action, the request slip */
+  --carbon: oklch(0.45 0.16 268);
+  --carbon-ink: oklch(0.38 0.15 268);
+  --carbon-wash: oklch(0.955 0.022 268);
+  --carbon-tint: oklch(0.93 0.035 268);
+
+  /* stamp red: past due, critical, delete — nothing else */
+  --stamp: oklch(0.53 0.19 27);
+  --stamp-wash: oklch(0.958 0.026 27);
+
+  /* amber: needs action */
+  --amber: oklch(0.52 0.13 62);
+  --amber-mark: oklch(0.72 0.15 70);
+  --amber-wash: oklch(0.962 0.04 85);
+
+  /* bank-note green: live, on */
+  --note: oklch(0.48 0.1 155);
+  --note-wash: oklch(0.958 0.028 155);
+
+  /* overlays lift; nothing else does */
+  --lift: 0 0 0 1px color-mix(in oklch, var(--ink) 9%, transparent),
+          0 12px 32px -8px color-mix(in oklch, var(--ink) 22%, transparent),
+          0 2px 6px -2px color-mix(in oklch, var(--ink) 12%, transparent);
+  --scrim: color-mix(in oklch, var(--ink) 28%, transparent);
+
+  /* three voices */
+  --serif: Charter, 'Bitstream Charter', 'Sitka Text', Cambria, Georgia, serif;
+  --sans: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', sans-serif;
+  --mono: ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace;
+
+  /* type: ratio 1.2 from 14 */
+  --t-xs: 12px;
+  --t-mono: 13px;
+  --t-sm: 13px;
+  --t-base: 14px;
+  --t-md: 17px;
+  --t-lg: 20px;
+  --t-xl: 24px;
+  --t-hero: 34px;
+  --stamp-size: 10.5px;
+
+  /* space: 4px base, workbench-tight */
+  --s1: 4px;
+  --s2: 8px;
+  --s3: 12px;
+  --s4: 16px;
+  --s5: 24px;
+  --s6: 32px;
+  --s7: 48px;
+  --s8: 64px;
+
+  /* radius scale */
+  --r-stamp: 3px;
+  --r-control: 4px;
+  --r-panel: 6px;
+  --r-dialog: 10px;
+
+  /* motion */
+  --ease: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-move: cubic-bezier(0.77, 0, 0.175, 1);
+  --fast: 120ms;
+  --mid: 180ms;
+  --slow: 240ms;
+
+  /* proportions */
+  --index-w: 252px;
+  --measure: 68ch;
+  --page-max: 1180px;
+  --bar-h: 52px;
+  --hit: 40px;
 }
 
-/* The dark palette is emitted twice on purpose: there is no selector for
-   "attribute absent AND media matches", and a JS-set class races first paint. */
-:root[data-theme="dark"] {
-  --bg: #101319;
-  --surface: #1a1f28;
-  --surface-2: #222936;
-  --surface-3: #2a3342;
-  --text: #e8ebf0;
-  --muted: #a2abba;
-  --faint: #8b94a3;
-  --line: #2a3140;
-  --line-strong: #3b4354;
-  --accent: #7a74ff;
-  --accent-strong: #9089ff;
-  --accent-ink: #0d0f14;
-  --get: #34d399;
-  --post: #e3b341;
-  --put: #6cb2ff;
-  --delete: #ff8080;
-  --ok: #34d399;
-  --warn: #e3b341;
-  --bad: #ff7676;
-  --info: #6cb2ff;
-  --shadow-pop: 0 12px 32px rgba(0, 0, 0, 0.5), 0 2px 8px rgba(0, 0, 0, 0.4);
+/* night file: same hierarchy, inverted values; emitted twice because no
+   selector says "no pinned theme and the system is dark" */
+:root[data-theme='dark'] {
   color-scheme: dark;
+  --paper: oklch(0.205 0.012 262);
+  --paper-sunk: oklch(0.18 0.012 262);
+  --paper-shade: oklch(0.235 0.014 262);
+  --paper-raised: oklch(0.25 0.015 262);
+  --ink: oklch(0.93 0.012 85);
+  --pencil: oklch(0.78 0.014 85);
+  --graphite: oklch(0.67 0.014 262);
+  --faint: oklch(0.5 0.012 262);
+  --rule: color-mix(in oklch, var(--ink) 10%, transparent);
+  --rule-strong: color-mix(in oklch, var(--ink) 17%, transparent);
+  --rule-ink: color-mix(in oklch, var(--ink) 45%, transparent);
+  --carbon: oklch(0.74 0.12 268);
+  --carbon-ink: oklch(0.8 0.1 268);
+  --carbon-wash: oklch(0.26 0.04 268);
+  --carbon-tint: oklch(0.3 0.06 268);
+  --stamp: oklch(0.7 0.16 27);
+  --stamp-wash: oklch(0.27 0.045 27);
+  --amber: oklch(0.8 0.12 75);
+  --amber-mark: oklch(0.78 0.13 75);
+  --amber-wash: oklch(0.27 0.035 75);
+  --note: oklch(0.76 0.1 155);
+  --note-wash: oklch(0.26 0.035 155);
+  --lift: 0 0 0 1px color-mix(in oklch, var(--ink) 12%, transparent),
+          0 16px 40px -8px oklch(0 0 0 / 0.55);
+  --scrim: oklch(0.1 0.01 262 / 0.6);
 }
 
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]):not([data-theme="dark"]) {
-    --bg: #101319;
-    --surface: #1a1f28;
-    --surface-2: #222936;
-    --surface-3: #2a3342;
-    --text: #e8ebf0;
-    --muted: #a2abba;
-    --faint: #8b94a3;
-    --line: #2a3140;
-    --line-strong: #3b4354;
-    --accent: #7a74ff;
-    --accent-strong: #9089ff;
-    --accent-ink: #0d0f14;
-    --get: #34d399;
-    --post: #e3b341;
-    --put: #6cb2ff;
-    --delete: #ff8080;
-    --ok: #34d399;
-    --warn: #e3b341;
-    --bad: #ff7676;
-    --info: #6cb2ff;
-    --shadow-pop: 0 12px 32px rgba(0, 0, 0, 0.5), 0 2px 8px rgba(0, 0, 0, 0.4);
+  :root:not([data-theme]) {
     color-scheme: dark;
+    --paper: oklch(0.205 0.012 262);
+    --paper-sunk: oklch(0.18 0.012 262);
+    --paper-shade: oklch(0.235 0.014 262);
+    --paper-raised: oklch(0.25 0.015 262);
+    --ink: oklch(0.93 0.012 85);
+    --pencil: oklch(0.78 0.014 85);
+    --graphite: oklch(0.67 0.014 262);
+    --faint: oklch(0.5 0.012 262);
+    --rule: color-mix(in oklch, var(--ink) 10%, transparent);
+    --rule-strong: color-mix(in oklch, var(--ink) 17%, transparent);
+    --rule-ink: color-mix(in oklch, var(--ink) 45%, transparent);
+    --carbon: oklch(0.74 0.12 268);
+    --carbon-ink: oklch(0.8 0.1 268);
+    --carbon-wash: oklch(0.26 0.04 268);
+    --carbon-tint: oklch(0.3 0.06 268);
+    --stamp: oklch(0.7 0.16 27);
+    --stamp-wash: oklch(0.27 0.045 27);
+    --amber: oklch(0.8 0.12 75);
+    --amber-mark: oklch(0.78 0.13 75);
+    --amber-wash: oklch(0.27 0.035 75);
+    --note: oklch(0.76 0.1 155);
+    --note-wash: oklch(0.26 0.035 155);
+    --lift: 0 0 0 1px color-mix(in oklch, var(--ink) 12%, transparent),
+            0 16px 40px -8px oklch(0 0 0 / 0.55);
+    --scrim: oklch(0.1 0.01 262 / 0.6);
   }
 }

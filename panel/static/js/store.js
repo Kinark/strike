@@ -1,121 +1,139 @@
-// store.js — the one place client state lives. Views read from it and
-// subscribe; nothing mirrors it.
-//
-// What is persisted (localStorage, schema-versioned): the theme pin and which
-// sidebar sections are open. Nothing about the account is ever stored in the
-// browser: form drafts live in memory and die with the tab.
+// store.js — the page's one source of truth for what the server knows, and
+// the one clock that asks it. Views read from here and subscribe; nothing
+// else polls. An account generation drops answers that arrive after a switch.
 
-import { api, ApiError } from './api.js';
+import { get } from './api.js';
 
-const PREFS_KEY = 'panel.prefs';
-const PREFS_VERSION = 2;
+/** @typedef {import('./types.js').State} State */
+/** @typedef {import('./types.js').Tree} Tree */
 
-function loadPrefs() {
-  try {
-    const raw = JSON.parse(localStorage.getItem(PREFS_KEY) ?? 'null');
-    if (raw && raw.v === PREFS_VERSION) return raw;
-  } catch { /* unreadable prefs are simply defaults */ }
-  return { v: PREFS_VERSION, theme: 'system', open: { essentials: true, everything: false } };
-}
-
+/** @type {Set<() => void>} */
 const listeners = new Set();
 
 export const store = {
   account: 0,
-  /** /api/state — session, scan progress, attention counts, read sequence. */
-  state: null,
-  /** /api/tree — essentials + areas with their read summaries. */
-  tree: null,
-  /** The last server failure the shell should show, or null. */
-  problem: null,
-  prefs: loadPrefs(),
-  /** In-memory form drafts: routeKey → { values, custom }. */
+  gen: 0,
+  /** @type {State | null} */ state: null,
+  /** @type {string} */ stateError: '',
+  /** @type {boolean} */ sessionDown: false,
+  /** @type {Tree | null} */ tree: null,
+  treeSeq: -1,
+  /** secret values shown in full (one switch for every view; memory only) */
+  reveal: false,
+  /** form drafts, keyed account|route|path args; memory only, never stored */
+  /** @type {Map<string, {values: Record<string,string>, custom: [string,string][]}>} */
   drafts: new Map(),
-
-  subscribe(fn) {
-    listeners.add(fn);
-    return () => listeners.delete(fn);
-  },
-
-  emit(what) {
-    for (const fn of listeners) fn(what);
-  },
-
-  setPrefs(patch) {
-    this.prefs = { ...this.prefs, ...patch };
-    try {
-      localStorage.setItem(PREFS_KEY, JSON.stringify(this.prefs));
-    } catch { /* private mode: the choice lasts for this page only */ }
-    this.emit('prefs');
-  },
-
-  hasDirtyDrafts() {
-    for (const d of this.drafts.values()) {
-      if (Object.keys(d.values).length || d.custom.length) return true;
-    }
-    return false;
-  },
+  lastPoll: 0,
 };
 
-// -- polling: one loop, one clock ---------------------------------------------
+/** @param {() => void} fn @returns {() => void} */
+export function subscribe(fn) {
+  listeners.add(fn);
+  return () => listeners.delete(fn);
+}
+
+function notify() {
+  for (const fn of [...listeners]) fn();
+}
 
 let timer = 0;
-let lastSeq = -1;
-let inFlight = false;
+let inflight = /** @type {AbortController | null} */ (null);
+let treeAt = 0;
 
-async function tick() {
-  if (inFlight) return;
-  inFlight = true;
+/** Ask the server now; the clock re-arms itself after. */
+export async function refresh() {
+  clearTimeout(timer);
+  inflight?.abort();
+  const ctl = new AbortController();
+  inflight = ctl;
+  const gen = store.gen;
   try {
-    const state = await api.state(store.account);
-    const scanFlip = store.state?.scan.running !== state.scan.running;
-    store.state = state;
-    store.problem = null;
-    store.emit('state');
-    if (state.seq !== lastSeq || scanFlip || !store.tree) {
-      lastSeq = state.seq;
-      store.tree = await api.tree(store.account);
-      store.emit('tree');
+    const st = /** @type {State} */ (await get('state', { a: store.account }, ctl.signal));
+    if (gen !== store.gen) return;
+    const seqMoved = !store.state || st.seq !== store.state.seq;
+    store.state = st;
+    store.stateError = '';
+    store.lastPoll = Date.now();
+    const scanning = st.scan.running;
+    if ((seqMoved || !store.tree) && (!scanning || Date.now() - treeAt > 2500 || !store.tree)) {
+      treeAt = Date.now();
+      const tree = /** @type {Tree} */ (await get('tree', { a: store.account }, ctl.signal));
+      if (gen !== store.gen) return;
+      store.tree = tree;
+      store.treeSeq = st.seq;
     }
+    notify();
   } catch (e) {
-    if (e.name !== 'AbortError') {
-      store.problem = e instanceof ApiError ? e : new ApiError(0, String(e.message ?? e));
-      store.emit('state');
-    }
+    if (e instanceof DOMException && e.name === 'AbortError') return;
+    if (gen !== store.gen) return;
+    store.stateError = e instanceof Error ? e.message : String(e);
+    notify();
   } finally {
-    inFlight = false;
-    schedule();
+    if (inflight === ctl) inflight = null;
+    if (gen === store.gen) arm();
   }
 }
 
-function schedule() {
+function arm() {
   clearTimeout(timer);
   if (document.hidden) return;
-  const busy = store.state?.scan.running || store.state?.session?.notice;
-  timer = setTimeout(tick, busy ? 1200 : 8000);
+  const scanning = store.state?.scan.running;
+  const treeStale = store.state && store.treeSeq !== store.state.seq;
+  timer = setTimeout(refresh, scanning ? 900 : treeStale ? 2500 : 10000);
 }
 
-export function startPolling() {
+/** Switch accounts: everything the page knew about the old one is dropped,
+ *  and any answer still on its way for it is ignored when it lands.
+ *  @param {number} ix */
+export function setAccount(ix) {
+  if (ix === store.account) return;
+  store.account = ix;
+  store.gen += 1;
+  store.state = null;
+  store.tree = null;
+  store.treeSeq = -1;
+  store.reveal = false;
+  notify();
+  refresh();
+}
+
+/** @param {boolean} on */
+export function setReveal(on) {
+  store.reveal = on;
+  notify();
+}
+
+export function startClock() {
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden) tick();
+    if (document.hidden) clearTimeout(timer);
+    else refresh();
   });
-  return tick();
+  refresh();
 }
 
-/** Ask for a state refresh now (after a read, a scan start, a write). */
-export function poke() {
-  clearTimeout(timer);
-  return tick();
-}
+// -- preferences: the only things the browser keeps -------------------------
 
-/** Start reading a scope ('essentials', 'all', 'area:<id>', 'branch:<id>'). */
-export async function startScan(scope, fresh = false) {
+const PREFS_KEY = 'strike.panel.v2';
+
+/** @typedef {{theme: 'system' | 'light' | 'dark', atlasOpen: boolean}} Prefs */
+
+/** @returns {Prefs} */
+export function prefs() {
+  /** @type {Prefs} */
+  const base = { theme: 'system', atlasOpen: false };
   try {
-    await api.startScan(store.account, scope, fresh);
-    store.problem = null;
-  } catch (e) {
-    store.problem = e instanceof ApiError ? e : new ApiError(0, String(e.message ?? e));
-    store.emit('state');
-  }
-  return poke();
+    const raw = JSON.parse(localStorage.getItem(PREFS_KEY) || '{}');
+    if (raw && typeof raw === 'object') {
+      if (raw.theme === 'light' || raw.theme === 'dark') base.theme = raw.theme;
+      base.atlasOpen = raw.atlasOpen === true;
+    }
+  } catch { /* storage closed or corrupt: defaults */ }
+  return base;
+}
+
+/** @param {Partial<Prefs>} patch */
+export function setPrefs(patch) {
+  const next = { ...prefs(), ...patch };
+  try { localStorage.setItem(PREFS_KEY, JSON.stringify(next)); } catch { /* private mode */ }
+  return next;
 }

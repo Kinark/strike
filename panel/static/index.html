@@ -5,20 +5,22 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
 <meta name="referrer" content="no-referrer">
-<title>Account panel</title>
+<title>Account file · strike</title>
 <link rel="stylesheet" href="static/css/tokens.css">
 <link rel="stylesheet" href="static/css/base.css">
-<link rel="stylesheet" href="static/css/layout.css">
-<link rel="stylesheet" href="static/css/components.css">
+<link rel="stylesheet" href="static/css/shell.css">
+<link rel="stylesheet" href="static/css/parts.css">
+<link rel="stylesheet" href="static/css/views.css">
 <script type="module" src="static/js/main.js"></script>
 </head>
 <body>
-<a class="skip" href="#main">Skip to content</a>
-<div class="app" id="app">
-  <header class="topbar" id="topbar"></header>
-  <nav class="sidebar" id="sidebar" aria-label="Account tree"></nav>
-  <div class="scrim" id="scrim" hidden></div>
-  <main class="main" id="main" tabindex="-1"></main>
+<a class="skip" id="skip" href="#content">Skip to the page</a>
+<div class="file" id="file">
+  <nav class="index" id="index" aria-label="The account file"></nav>
+  <div class="desk">
+    <header class="bar" id="bar"></header>
+    <main class="page" id="content" tabindex="-1"></main>
+  </div>
 </div>
 <noscript><p class="noscript">This panel reads your account live and needs JavaScript. Nothing is loaded from the network: every file comes from the local server you started.</p></noscript>
 </body>

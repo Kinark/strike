@@ -1,0 +1,19 @@
+{
+  // Type-checks the plain ES modules through their JSDoc: nothing is emitted,
+  // the browser runs the same files. `pnpm typecheck` runs it.
+  "compilerOptions": {
+    "target": "es2023",
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "lib": ["es2023", "dom", "dom.iterable"],
+    "allowJs": true,
+    "checkJs": true,
+    "noEmit": true,
+    "strict": true,
+    "noImplicitOverride": true,
+    "noFallthroughCasesInSwitch": true,
+    "skipLibCheck": true,
+    "types": []
+  },
+  "include": ["static/js/**/*.js", "static/js/**/*.d.ts"]
+}

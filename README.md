@@ -41,7 +41,7 @@ writes deliberate.
 |---|---|---|
 | **Portal** | A static docs site covering all 5,219 routes. Each route shows its auth, parameters, response shape, permissions, where its data comes from, and a ready-to-adapt `curl`. Both of the Dashboard's GraphQL schemas are included, along with a coverage report comparing the Dashboard with Stripe's published API. No server and no network needed: it opens from disk. | [`portal/`](portal/README.md) → built into `public/` |
 | **Agent suite** | An MCP server, a CLI and a skill. Together they let an agent find the right route among 5,219, call it with the session handled automatically, and work with large answers without pasting them into its context. It is packaged as a Claude Code plugin, and any MCP client can use it. | [`agent-suite/`](agent-suite/README.md) |
-| **Account panel** | A local web app that shows your whole account as one tree and offers every write as a form you review before it is sent. **Work in progress.** | [`panel/`](panel/README.md) |
+| **Account panel** | A local web app that keeps your account as one file. It opens on where the account stands and what Stripe is asking for, and every finding cites the answer it came from. All 5,219 routes are browsable, and every write is a form whose exact request you review before it is sent. | [`panel/`](panel/README.md) |
 
 All three run on one engine (`agent-suite/strike/`). It owns the session, the route
 catalog, the rate limit and every safety check, so the three front ends cannot drift
@@ -136,15 +136,17 @@ expires it is refreshed by itself. It is never printed, logged or returned by a 
 Everything is pinnable through plugin settings, `STRIKE_*` environment variables or a
 config file; see the [agent suite README](agent-suite/README.md#setup).
 
-### The account panel (work in progress)
+### The account panel
 
 ```sh
-python3 -I panel/server.py        # http://127.0.0.1:8765, read-only
+python3 -I panel/server.py                  # http://127.0.0.1:8765, read-only
+python3 -I panel/server.py --allow-writes   # reviewed requests may be sent
 ```
 
-The panel is unfinished. It runs read-only unless it is started with
-`--allow-writes`. For now, the agent suite and the CLI are the supported ways to call
-the API.
+It reads the same config and the same browser login as the suite. It needs to know
+the account: run any suite call once, or set `account_id`. On a fresh start it reads
+the twelve branches every account has (96 reads, about 30 s). After that, nothing is
+read without a click. See the [panel README](panel/README.md).
 
 ## Working with the agent suite
 
@@ -232,10 +234,14 @@ The defaults assume a live account with real money in it.
 - **A write is sent once.** It is never retried. If a write times out or gets a 5xx, it
   is reported as *unsure*, with the read that shows whether it landed.
 - **GraphQL mutations are never replayed.** Replaying a captured mutation document
-  executes it. So the agent suite sends mutations *defused*: the signature is kept, the
-  selection is reduced to `{ __typename }`, and nothing resolves. The panel shows
-  mutations but never sends them. A user-supplied document that holds a mutation is
-  refused.
+  executes it. So mutations go out *defused*: the signature is kept, the selection is
+  reduced to `{ __typename }`, and nothing resolves. The one exception is a short,
+  checked-in list of **verified mutations** (two today, in
+  `agent-suite/strike/verified.py`): each has a document written and checked by hand
+  against the Dashboard's schema, sends only the variables it declares, and goes
+  through the same preview and confirm as a REST write. The panel also asks for the
+  id of the object it acts on to be typed. A user-supplied document that holds a
+  mutation is refused.
 - **Some routes are never called.** The 12 session routes are catalogued and never
   called, because calling one kills the session. Routes on third-party hosts are
   catalogued and never called either. Credentials go only to `dashboard.stripe.com` and
@@ -300,7 +306,7 @@ agent-suite/
   skills/        the skill that teaches the verbs
   data/          the route catalog and its search and link indexes (generated, checked in)
   tests/         the engine's tests (no network, no real browser)
-panel/           the account panel (work in progress)
+panel/           the account panel: a local server and a dependency-free page
 tools/           the build: parse, scrub, gate, index; the probe tools
 CLAUDE.md        the decisions of record: what was measured, decided and why
 ```
@@ -316,8 +322,8 @@ pnpm check     # every test suite and linter
 pnpm build     # regenerate public/ and agent-suite/data (needs the private foundation)
 ```
 
-**`pnpm check`** runs the engine's 373 tests and the portal's and panel's JavaScript
-tests and linters. The engine's tests never touch the network, a real browser, the
+**`pnpm check`** runs the engine's 405 tests, the panel server's 24, the portal's
+and panel's JavaScript tests and linters, and the panel's type check. The engine's tests never touch the network, a real browser, the
 Keychain or your session: `agent-suite/tests/_guard.py` replaces every way out with a
 hard failure.
 
@@ -340,7 +346,10 @@ transport or the safety checks.
   `find` card tell you how much to trust it.
 - **Platforms.** Login reading works on macOS (all the browsers above) and on Linux
   (Firefox). Windows is not supported.
-- **The panel is unfinished.** Its frontend has been driven in Chrome only.
+- **The panel** has been driven in Chrome, Firefox and WebKit (Safari's engine, run by
+  Playwright; not the Safari app), with an automated accessibility check (axe) but no
+  live screen-reader pass. Its writes, uploads and verified mutations are proven on a
+  fake wire only: no write has been sent from it to a live account.
 
 ## License
 

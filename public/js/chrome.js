@@ -14,64 +14,88 @@
 
   var active = { place: null, area: null, res: null };
 
+  /* The tree is BUILT ONCE and updated in place, never re-created: a
+   * replaceChildren on every route change would leave nothing to animate (the
+   * sub-list would pop, not expand) and would drop focus if the keyboard cursor
+   * sat inside the nav. Sub-lists exist for every area, collapsed; CSS opens
+   * them through a 0fr→1fr grid track — height animates without any measurement
+   * (the nav row count is ours; measuring would force layout per item). */
+
   function navItem(label, href, place, count) {
-    var on = active.place === place;
-    return h("a", {
-      class: "nav-item" + (on ? " on" : ""), href: href,
-      "aria-current": on ? "page" : null,
-    },
+    return h("a", { class: "nav-item", href: href },
       h("span", { class: "label", text: label }),
-      count != null ? h("span", { class: "nav-count", text: SF.fmt.int(count) }) : null
-    );
+      count != null ? h("span", { class: "nav-count", text: SF.fmt.int(count) }) : null);
+  }
+
+  function markActive(item, on) {
+    item.classList.toggle("on", on);
+    if (on) item.setAttribute("aria-current", "page");
+    else item.removeAttribute("aria-current");
+  }
+
+  function buildNav(host) {
+    var manifest = SF.store.get("manifest");
+    if (!manifest) return;
+
+    host.replaceChildren(
+      h("div", { class: "nav-section" },
+        navItem("Overview", SF.link.home(), "home"),
+        navItem("How to call it", SF.link.guide(), "guide"),
+        navItem("Coverage", SF.link.coverage(), "coverage")),
+
+      h("div", { class: "nav-section" },
+        h("h2", { class: "nav-heading", text: "Product areas" }),
+        manifest.areas.map(function (a) {
+          var item = h("a", { class: "nav-item nav-area", href: SF.link.area(a.id) },
+            SF.components.icon("chevron", "nav-chev"),
+            h("span", { class: "label", text: a.n }),
+            h("span", { class: "nav-count", text: SF.fmt.int(a.c) }));
+          /* every sub-list exists from the start; `open` only animates it in */
+          var sub = h("div", { class: "nav-sub" },
+            h("div", { class: "nav-sub-in" },
+              a.res.map(function (r) {
+                return h("a", { class: "nav-item nav-res", href: SF.link.area(a.id, r[0]) },
+                  h("span", { class: "label", text: r[1] }),
+                  h("span", { class: "nav-count", text: String(r[2]) }));
+              })));
+          return [item, sub];
+        })),
+
+      h("div", { class: "nav-section" },
+        h("h2", { class: "nav-heading", text: "Reference" }),
+        navItem("Gateway schema", SF.link.schema(1), "schema1"),
+        navItem("Manage schema", SF.link.schema(2), "schema2"),
+        navItem("By path prefix", SF.link.paths(), "paths", manifest.groups.length)));
+  }
+
+  function updateNav(host) {
+    var top = host.children[0], areas = host.children[1], ref = host.children[2];
+    markActive(top.children[0], active.place === "home");
+    markActive(top.children[1], active.place === "guide");
+    markActive(top.children[2], active.place === "coverage");
+
+    var idx = 1; // children[0] is the section's own heading
+    (SF.store.get("manifest").areas || []).forEach(function (a) {
+      var item = areas.children[idx++], sub = areas.children[idx++];
+      var open = active.area === a.id;
+      item.classList.toggle("open", open);
+      item.setAttribute("aria-expanded", open ? "true" : "false");
+      markActive(item, open && !active.res && active.place === "area");
+      sub.classList.toggle("open", open);
+      var links = sub.firstChild.children;
+      a.res.forEach(function (r, i) { markActive(links[i], active.res === r[0] && active.place === "area"); });
+    });
+
+    markActive(ref.children[1], active.place === "schema1");
+    markActive(ref.children[2], active.place === "schema2");
+    markActive(ref.children[3], active.place === "paths");
   }
 
   function renderNav(host) {
-    var manifest = SF.store.get("manifest");
-    if (!manifest) return;
-    var frag = document.createDocumentFragment();
-
-    frag.append(h("div", { class: "nav-section" },
-      navItem("Overview", SF.link.home(), "home"),
-      navItem("How to call it", SF.link.guide(), "guide"),
-      navItem("Coverage", SF.link.coverage(), "coverage")));
-
-    var areas = h("div", { class: "nav-section" },
-      h("h2", { class: "nav-heading", text: "Product areas" }));
-    manifest.areas.forEach(function (a) {
-      var open = active.area === a.id;
-      var item = h("a", {
-        class: "nav-item nav-area" + (open && !active.res ? " on" : "") + (open ? " open" : ""),
-        href: SF.link.area(a.id),
-        "aria-current": open && !active.res && active.place === "area" ? "page" : null,
-        "aria-expanded": open ? "true" : "false",
-      },
-        SF.components.icon("chevron", "nav-chev"),
-        h("span", { class: "label", text: a.n }),
-        h("span", { class: "nav-count", text: SF.fmt.int(a.c) }));
-      areas.append(item);
-      if (!open) return;
-      var sub = h("div", { class: "nav-sub" });
-      a.res.forEach(function (r) {
-        var on = active.res === r[0];
-        sub.append(h("a", {
-          class: "nav-item nav-res" + (on ? " on" : ""),
-          href: SF.link.area(a.id, r[0]),
-          "aria-current": on && active.place === "area" ? "page" : null,
-        },
-          h("span", { class: "label", text: r[1] }),
-          h("span", { class: "nav-count", text: String(r[2]) })));
-      });
-      areas.append(sub);
-    });
-    frag.append(areas);
-
-    frag.append(h("div", { class: "nav-section" },
-      h("h2", { class: "nav-heading", text: "Reference" }),
-      navItem("Gateway schema", SF.link.schema(1), "schema1"),
-      navItem("Manage schema", SF.link.schema(2), "schema2"),
-      navItem("By path prefix", SF.link.paths(), "paths", manifest.groups.length)));
-
-    host.replaceChildren(frag);
+    if (!SF.store.get("manifest")) return;
+    /* first call builds; later calls update — the DOM is never re-created */
+    if (!host.firstChild || host.childElementCount !== 3) buildNav(host);
+    else updateNav(host);
   }
 
   function buildSidebar() {

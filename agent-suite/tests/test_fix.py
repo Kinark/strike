@@ -133,8 +133,10 @@ class TestRemedies(unittest.TestCase):
                              (502, "Stripe failed")):
             (s,) = signals.scan("GET /v1/balance", status, "", {"error": {"message": "x"}})
             self.assertIn(word, s["fix"]["why"])
-        (s,) = signals.scan("GET /v1/balance", 200, "test", {"object": "balance"})
+        (s,) = signals.scan("GET /v1/balance", 200, "test", {"object": "balance", "livemode": False})
         self.assertEqual((s["rule"], s["fix"]["next"]), ("sandbox", "session"))
+        (s,) = signals.scan("GET /v1/x", 200, "test", {"data": [{"livemode": False}]})
+        self.assertEqual((s["rule"], s["fix"]["next"]), ("sandbox", 'look "GET /v1/account"'))
         (s,) = signals.scan("POST /graphql?name=Q", 200, "", {"errors": [{"message": "m"}]})
         self.assertIn("$variable", s["fix"]["why"])
         (s,) = signals.scan("GET /v1/alerts", 200, "live", {"data": [{"title": "T"}]})

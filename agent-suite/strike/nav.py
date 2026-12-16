@@ -31,6 +31,7 @@ from pathlib import Path
 
 from . import catalog as cat_mod
 from .memory import ago
+from . import verified as verified_mod
 
 CALLABLE = ("v1", "ajax", "appm", "gateway")
 AUTO_PARAMS = ("account", "account_id")   # filled from the configured account
@@ -426,7 +427,11 @@ class Nav:
 
     def needs_text(self, row: dict) -> str:
         if row["t"] == "gateway" and row["w"]:
-            return "defused"
+            m = verified_mod.of(row["id"])
+            if not m:
+                return "defused"
+            req = [v.name for v in m.variables if v.required]
+            return "verified · needs " + ", ".join(req) if req else "verified"
         ids, inputs = self.needs(row)
         if not ids and not inputs:
             return "no args"
@@ -917,6 +922,12 @@ class Nav:
     def _call_hint(self, row: dict, rec: dict) -> str:
         name = self.handle(row)
         if row["t"] == "gateway":
+            m = verified_mod.of(row["id"]) if row["w"] else None
+            if m:
+                v = ", ".join(f'"{x.name}": …' for x in m.variables if x.required)
+                return (f'call "{name}" variables={{{v}}} dry_run=true — a verified '
+                        f"mutation: {m.what}"
+                        + (f" Undo: {m.undo}." if m.undo else ""))
             if row["w"]:
                 return (f'call "{name}" → defused: the suite never sends a mutation\'s '
                         "document, so this returns only the validation shape")

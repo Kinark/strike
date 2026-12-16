@@ -182,10 +182,18 @@ like, and the handshake guide tells agents to read them before asking the user.
   for exactly that method, path, body and file digests — whatever code holds
   the transport. A 429 pauses every call for its `Retry-After`; reads retry,
   writes do not.
-- **Gateway mutations are defused, always.** Replaying a captured mutation
-  document once executed eleven writes (2026-12-12 incident). The suite keeps
-  the operation signature and replaces the selection set with `{ __typename }`;
-  validation names the required variables, nothing executes.
+- **Gateway mutations are defused, unless hand-verified.** Replaying a captured
+  mutation document once executed eleven writes (2026-12-12 incident). The suite
+  keeps the operation signature and replaces the selection set with
+  `{ __typename }`; validation names the required variables, nothing executes.
+  The exception is `strike/verified.py`: a checked-in list (two today:
+  `AcknowledgeHealthInsightMutation` and its undo,
+  `ClearHealthInsightSuppressionMutation`). Each has a document written and
+  checked by hand against the Dashboard's schema, the variables it may send (an
+  undeclared one is refused, enums are checked), the read that shows the object
+  after the send, and the mutation that undoes it. A listed mutation goes through
+  the same `dry_run` → `confirm` as a REST write and is sent once; its card says
+  "verified". Anything not on the list stays defused.
 - **Session-surface routes are quarantined** (12 routes proven to kill the
   session that probes them). Third-party endpoints are catalogued, never
   called: a host is third-party unless the published spec names it as the
@@ -304,6 +312,15 @@ first login trusted then held to, finding the account without naming any,
 `forget`, and the MCP server asking the human (elicitation round trip, the
 answer never answered, `find` served while a call waits on a login, rising
 progress, `logging/setLevel`). No browser, Keychain or Stripe is touched.
+
+`python3 -I agent-suite/tests/test_verified.py` — 20 for verified gateway
+mutations: the list against the catalog (one mutation per document, calling
+its own root field, declaring exactly its variables; the undo and the after
+read exist), variable checks (unknown, missing, enum, non-text refused), the
+builder (unlisted stays defused, a listed one sends only its own document, an
+unarmed send stopped by the interlock), the engine (read-only preview and a
+403 confirm, one send then a re-read, single use, no secret in any result, a
+gateway refusal reported as not ok), and the agents' `dry_run` → `confirm`.
 
 `_guard.py` is imported first by every test module: it unsets the `STRIKE_*`
 settings and swaps every browser reader, the Keychain, Stripe's login

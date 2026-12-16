@@ -54,6 +54,7 @@ from . import shape
 from . import signals as signals_mod
 from . import transport as tr_mod
 from . import tree as tree_mod
+from . import verified as verified_mod
 from . import vault as vault_mod
 
 HANDLE_RE = re.compile(r"^(r\d+)(.*)$", re.S)
@@ -79,7 +80,7 @@ GUIDE = (
     '- call "<route>" — a route, path or URL (its ids fill the params), op or pin '
     "name: status, liveness, outline (lists as rows); the body is stored as rN: "
     'drill with look ("r7.data[20:]"), never re-call to read. "start" runs the 96 '
-    "curated reads (~35 s) and says what changed. "
+    "curated reads and says what changed. "
     'pages=N follows a list; each={"<param>": "r7.data[*].id"} runs a read per value. '
     "Secrets show redacted.\n"
     '- keep — notes, pins (saved calls), save="~/x.csv" exports an answer.\n'
@@ -88,9 +89,9 @@ GUIDE = (
     "write wants.\n"
     "History: GET /ajax/account/activities, GET /v1/events, "
     "SearchSecurityEventsQuery — read them before asking.\n"
-    "Read-only unless the user's config allows writes: dry_run, show the preview, "
+    "Read-only unless the config allows writes: dry_run, show the preview, "
     "confirm with the same arguments; a write is sent once. Gateway "
-    "mutations are never sent. TEST marks sandbox data."
+    "mutations are defused unless hand-verified. TEST marks sandbox data."
 )
 
 
@@ -554,8 +555,14 @@ class Tools:
             if each:
                 return _with(resolved, self._each(rid, row, args, variables, document, each,
                                                   budget, progress))
-        if row["w"] and row["t"] != "gateway":
-            res = self._write(rid, row, args, uploads, sig, dry_run, confirm)
+        listed = row["w"] and row["t"] == "gateway" and verified_mod.of(rid)
+        if listed and document is not None:
+            raise cb_mod.Refused(f"{rid} is a verified mutation: it sends its own listed "
+                                 "document; pass its variables, never a document")
+        if row["w"] and (row["t"] != "gateway" or listed):
+            # REST writes, uploads and the verified mutations: the engine's write path
+            res = self._write(rid, row, variables if listed else args, uploads, sig,
+                              dry_run, confirm)
             if isinstance(res, str):
                 return _with(resolved, res)     # a preview, or nothing to send
         else:
@@ -834,6 +841,11 @@ class Tools:
             names = ", ".join(p["unchanged"][:20])
             more = f" +{len(p['unchanged']) - 20}" if len(p["unchanged"]) > 20 else ""
             lines.append(f"  already live, not sent: {names}{more}")
+        if p.get("verified"):
+            v = p["verified"]
+            lines.append(_cut(f"  verified mutation: {v['what']}", 600))
+            if v.get("undo"):
+                lines.append(f"  undone by {v['undo']}")
         if not p["sendable"]:
             lines.append(p["why"] or "nothing to send")
         elif tail:

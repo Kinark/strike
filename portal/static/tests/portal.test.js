@@ -24,22 +24,41 @@ function loadKernel() {
   };
   windowStub.window = windowStub;
 
-  const mkEl = () => ({
+  const mkEl = () => {
+    const el = {
     nodeType: 1,
+    _parent: null,
     children: [],
-    className: '',
+    _cls: new Set(),
+    querySelector: () => null,   // refreshNav's "scroll the current row into view"
     textContent: '',
     dataset: {},
-    append(...cs) { this.children.push(...cs); },
+    append(...cs) { this.children.push(...cs); cs.forEach((c) => { if (c && c._parent !== undefined) c._parent = this; }); },
+    replaceChildren(...cs) { this.children = [...cs]; cs.forEach((c) => { if (c && c._parent !== undefined) c._parent = this; }); },
+    get parentNode() { return this._parent; },
     addEventListener() {},
-    setAttribute() {},
-    removeAttribute() {},
-    classList: { add() {} },
-  });
+    _attrs: {},
+    setAttribute(k, v) { this._attrs[k] = String(v); },
+    removeAttribute(k) { delete this._attrs[k]; },
+    getAttribute(k) { return k in this._attrs ? this._attrs[k] : null; },
+    get childElementCount() { return this.children.filter((c) => c && c.nodeType === 1).length; },
+    get firstChild() { return this.children[0] || null; },
+    get className() { return [...el._cls].join(' '); },
+    set className(v) { el._cls = new Set(String(v).split(/\s+/).filter(Boolean)); },
+    classList: {
+      add(...ts) { ts.forEach((t) => el._cls.add(t)); },
+      remove(...ts) { ts.forEach((t) => el._cls.delete(t)); },
+      toggle(t, on) { const want = on === undefined ? !el._cls.has(t) : on; want ? el._cls.add(t) : el._cls.delete(t); },
+      contains(t) { return el._cls.has(t); },
+    },
+  };
+  return el;
+  };
 
   globalThis.window = windowStub;
   globalThis.document = {
     createElement: () => mkEl(),
+    createElementNS: () => mkEl(),
     createTextNode: (t) => ({ nodeType: 3, textContent: String(t) }),
     createDocumentFragment: () => mkEl(),
     head: { appendChild() {} },
@@ -56,7 +75,7 @@ function loadKernel() {
   globalThis.addEventListener = () => {};
   globalThis.location = { hash: '#/' };
   globalThis.SF = undefined;
-  for (const f of ['core.js', 'lib.js', 'store.js']) {
+  for (const f of ['core.js', 'lib.js', 'store.js', 'chrome.js']) {
     const src = readFileSync(join(root, f), 'utf8');
     // indirect eval in global scope so `var SF` lands on our stubs
     (0, eval)(src);
@@ -373,4 +392,56 @@ test('lib.requestFor over every published record: the auth matrix holds, nothing
     }
   }
   assert.ok(n > 5000, `swept ${n} callable records`);
+});
+
+/* the sidebar tree: built once, updated in place. A route change must never
+ * re-create the nav (nothing could animate, and focus would drop), and the
+ * updater must address each area's own row and sub-list — the children of the
+ * areas section begin with its heading. */
+test('chrome nav: builds once, then updates the same nodes', () => {
+  const SF = loadKernel();
+  (0, eval)(readFileSync(join(root, 'components.js'), 'utf8'));   // SF.components.icon
+  SF.store.set('manifest', {
+    areas: [
+      { id: 'payments', n: 'Payments', c: 3, res: [['cards', 'Cards', 1], ['payouts', 'Payouts', 2]] },
+      { id: 'risk', n: 'Risk', c: 2, res: [['radar', 'Radar', 2]] },
+    ],
+    groups: { length: 450 },
+  });
+  const sb = {
+    id: 'sidebar', children: [], replaceChildren(n) { this.children = [n]; },
+  };
+  /* getElementById must find the nav once it is built, or setActive's refresh
+   * has nothing to update — the real DOM gives the nav its id at build time */
+  const els = { sidebar: sb };
+  globalThis.document = Object.assign(Object.create(globalThis.document), {
+    getElementById: (id) => (id === 'sidebar' ? sb : els[id] || null),
+    querySelector: () => null,   // refreshNav's scroll-into-view probe: skip
+  });
+  const rememberNav = (n) => { els['sidebar-nav'] = n; };
+  const sbReplace = sb.replaceChildren.bind(sb);
+  sb.replaceChildren = (n) => { sbReplace(n); rememberNav(n); };
+  SF.chrome.buildSidebar();
+  const nav = sb.children[0];
+  const firstArea = nav.children[1].children[1];   // heading, then item/sub pairs
+  const firstSub = nav.children[1].children[2];
+  const sectionBefore = nav.children[1];
+
+  SF.chrome.setActive('area', 'payments', null);
+  assert.equal(nav.childElementCount, 3, 'update in place: still three sections');
+  assert.equal(nav.children[1], sectionBefore, 'the sections are not re-created');
+  assert.ok(firstArea.classList.contains('open'), 'the area row opens');
+  assert.ok(firstSub.classList.contains('open'), 'its OWN sub-list opens (the heading offset)');
+  assert.equal(firstArea.getAttribute('aria-expanded'), 'true');
+  assert.ok(!nav.children[1].children[4].classList.contains('open'), 'the next area stays closed');
+
+  SF.chrome.setActive('area', 'payments', 'payouts');
+  const links = firstSub.firstChild.children;
+  assert.equal(links.length, 2, 'both resources exist from the build');
+  assert.ok(links[1].classList.contains('on'), 'the resource row marks on');
+
+  SF.chrome.setActive('home');
+  assert.ok(!firstArea.classList.contains('open'), 'collapse on leaving');
+  assert.equal(firstArea.getAttribute('aria-expanded'), 'false');
+  assert.ok(!links[1].classList.contains('on'), 'resource row clears');
 });

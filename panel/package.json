@@ -7,9 +7,10 @@
     "dev": "python3 -I server.py",
     "dev:rw": "python3 -I server.py --allow-writes",
     "build": "node scripts/verify-static.mjs",
-    "test": "node --test static/tests/",
+    "test": "node --test static/tests/ && python3 -I tests/test_server.py",
     "lint": "eslint static/js static/tests",
-    "check": "pnpm test && pnpm lint"
+    "check": "pnpm test && pnpm lint && pnpm typecheck",
+    "typecheck": "tsc -p tsconfig.json"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
