@@ -44,11 +44,16 @@ HERE = Path(__file__).resolve().parent
 SUITE_ROOT = HERE.parent
 REPO_ROOT = SUITE_ROOT.parent
 
-# "auto" is the system's default browser. The Chromium family keeps its
-# cookies encrypted with a key in the Keychain, which macOS asks the user to
-# release the first time (fetcher.py).
+# "auto" finds the browser the user is logged in to the Dashboard with
+# (session.py). The others name one: these keys, a browser's or app's name
+# ("Google Chrome"), or an installed browser built on Firefox ("zen",
+# "librewolf"), which is why a name is checked for shape here and resolved
+# against what is installed when it is used (fetcher.find). The Chromium
+# family keeps its cookies encrypted with a key in the Keychain, which macOS
+# asks the user to release the first time (fetcher.py).
 BROWSERS = ("auto", "firefox", "safari", "chrome", "chromium", "brave", "edge",
-            "arc", "vivaldi")
+            "arc", "vivaldi", "opera", "opera-gx")
+BROWSER_RE = re.compile(r"[a-z0-9][a-z0-9 ._+-]{0,39}")
 # the environment names a setting per key; empty (an unset plugin option) is unset
 ENV = {"account_id": "STRIKE_ACCOUNT_ID", "expected_email": "STRIKE_EXPECTED_EMAIL",
        "browser": "STRIKE_BROWSER"}
@@ -232,9 +237,10 @@ def normalize(raw: dict) -> dict:
     if not isinstance(sess, dict):
         raise ConfigError("config session must be an object")
     sess = dict(sess)
-    browser = str(sess.get("browser") or "auto").lower()
-    if browser not in BROWSERS:
-        raise ConfigError(f"config session.browser must be one of: {', '.join(BROWSERS)}")
+    browser = " ".join(str(sess.get("browser") or "auto").lower().split())
+    if not BROWSER_RE.fullmatch(browser):
+        raise ConfigError("config session.browser must be auto or a browser's name "
+                          f"({', '.join(BROWSERS[1:])}, or one built on Firefox)")
     sess["browser"] = browser
     sess["dir"] = str(Path(sess.get("dir") or default_session_dir()).expanduser())
     name = str(sess.get("name") or "me")

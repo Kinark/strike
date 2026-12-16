@@ -17,7 +17,8 @@ calls them for you with the session handled entirely automatically.
 
 None is required. The user logs in to the Stripe Dashboard in their browser;
 the first `call` does the rest:
-- reads that login (the default browser, or the one set);
+- reads that login: from the browser the user is logged in with (found
+  without reading any secret: the default browser first), or the one set;
 - remembers the user's email as the expected user;
 - uses the login's account when it has exactly one live account.
 
@@ -27,10 +28,12 @@ touch, so ask the user. The account goes in the plugin setting "Stripe
 account" (`STRIKE_ACCOUNT_ID`) or a config file (`config.example.json` says
 where).
 
-Browsers on macOS: Firefox, Safari (needs Full Disk Access), Chrome,
-Chromium, Brave, Edge, Arc and Vivaldi. The Chromium family needs a one-time
-Keychain approval, so tell the user a macOS dialog is coming. On Linux only
-Firefox works.
+Browsers on macOS: Firefox and the browsers built on it (Zen, LibreWolf,
+Waterfox, Floorp, …), Safari (needs Full Disk Access), Chrome, Chromium,
+Brave, Edge, Arc, Vivaldi, Opera and Opera GX. The Chromium family needs a
+one-time Keychain approval, so tell the user a macOS dialog is coming. When a
+browser cannot be read, the error names the ones installed that can; pass
+that on rather than guessing. On Linux only Firefox works.
 
 Exploring (`find`, `look`) needs no login at all.
 

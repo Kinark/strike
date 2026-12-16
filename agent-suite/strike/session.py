@@ -4,6 +4,15 @@ without the caller ever seeing a header or a token.
 The config (config.py: one file for every front end, or none) names the
 user's browser and, optionally, the expected email and account. The cookie
 readers, the /ajax/preloaded trade and the 0600 save live in fetcher.py.
+
+Browser "auto" (the default) finds the browser the user is logged in with:
+every installed browser strike reads is checked for a Dashboard cookie by
+name and date alone (no secret read, no Keychain question), and the ones
+that hold one are tried in order — the default browser, then the one the
+last session came from, then the most recently used — until one gives a
+login. Only the browser being read is asked for its Keychain key. When none
+holds a login, the login page opens in the default browser if strike reads
+it, else in one it does, and the user is told why.
 A first login with no expected email is trusted and remembered
 (config.learn), so a later login as someone else is caught.
 
@@ -54,7 +63,6 @@ LOGIN_URL = "https://dashboard.stripe.com/login"
 WALL_MEMO_S = 60        # after a wall fails, callers fail fast for this long
 WALL_POLL_S = 10        # how often the wall looks for the login on its own
 WALL_NOTE_S = 30        # how often the wall says it is still waiting
-BROWSERS = config_mod.BROWSERS
 
 
 def _panel_fetcher():
@@ -72,7 +80,14 @@ class WrongUser(SessionError):
 
 class LoginNeeded(SessionError):
     """Nobody usable is logged in to the Dashboard in the browser: the one
-    failure a login fixes, so the one that opens the login wall."""
+    failure a login fixes, so the one that opens the login wall. `target` is
+    the browser the login page opens in; `note` says why it is that one when
+    it is not the default browser."""
+
+    def __init__(self, msg: str, target: Any = None, note: str = ""):
+        super().__init__(msg)
+        self.target = target
+        self.note = note
 
 
 class Cancelled(SessionError):
@@ -87,6 +102,14 @@ def _tilde(path) -> str:
     return config_mod.tilde(path) if path else "the strike config"
 
 
+def _join(items: list[str], last: str = "and") -> str:
+    """"A", "A and B", "A, B and C"."""
+    items = [i for i in items if i]
+    if len(items) < 2:
+        return "".join(items)
+    return ", ".join(items[:-1]) + f" {last} " + items[-1]
+
+
 def load_config() -> dict:
     """The one config (see config.py for which file wins)."""
     return config_mod.load()
@@ -97,7 +120,7 @@ class Session:
     repr/str."""
 
     def __init__(self, cookie: str, uk: str, csrf: str, email: str,
-                 user_id: str, account_id: str, fetched_at: float):
+                 user_id: str, account_id: str, fetched_at: float, browser: str = ""):
         self.cookie = cookie
         self.uk = uk
         self.csrf = csrf
@@ -105,6 +128,7 @@ class Session:
         self.user_id = user_id
         self.account_id = account_id
         self.fetched_at = fetched_at
+        self.browser = browser          # the browser key it was read from
 
     @property
     def age_s(self) -> float:
@@ -118,6 +142,7 @@ class Session:
             "account_id": self.account_id,
             "fetched_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(self.fetched_at)),
             "age_s": round(self.age_s, 1),
+            "browser": _panel_fetcher().browser_name(self.browser) if self.browser else "",
         }
 
 
@@ -133,7 +158,7 @@ class SessionManager:
         self._name = cfg["session"]["name"]
         self._lock = threading.Lock()
         self._wall_failed: tuple[float, str] | None = None
-        self._browser: tuple[str, bool] | None = None
+        self._last: str | None = None   # the browser the last session came from
 
     @contextmanager
     def _exclusive(self):
@@ -153,26 +178,89 @@ class SessionManager:
     # -- which browser -------------------------------------------------------
 
     @property
-    def browser(self) -> str:
-        """The browser key in use: the configured one, or for "auto" the
-        system's default browser."""
-        if self._browser is None:
-            want = self.cfg["session"]["browser"]
-            if want != "auto":
-                self._browser = (want, False)
-            else:
-                key, what = _panel_fetcher().default_browser()
-                if key is None:
-                    raise BrowserUnreadable(
-                        f"your default browser ({what}) is not one strike reads; set "
-                        f"browser to the one you use for the Stripe Dashboard "
-                        f"({', '.join(b for b in BROWSERS if b != 'auto')})")
-                self._browser = (key, True)
-        return self._browser[0]
+    def setting(self) -> str:
+        """The browser setting: "auto" or a browser's name."""
+        return str(self.cfg["session"]["browser"])
+
+    def _pinned(self):
+        """The browser the setting names (a fetcher.Browser); None for auto."""
+        if self.setting == "auto":
+            return None
+        b = _panel_fetcher().find(self.setting)
+        if b is None:
+            raise BrowserUnreadable(self._way_out(
+                f"strike does not read a browser called {self.setting!r}", None))
+        return b
 
     def browser_label(self) -> str:
-        name = _panel_fetcher().browser_name(self.browser)
-        return name + (" (your default browser)" if self._browser and self._browser[1] else "")
+        """The browser in words: the one set, or for auto where the last
+        session came from."""
+        pf = _panel_fetcher()
+        if self.setting != "auto":
+            b = pf.find(self.setting)
+            return b.name if b else self.setting
+        return pf.browser_name(self._last) if self._last else "the browser you are logged in with"
+
+    def _installed(self) -> list:
+        """The browsers strike reads that this user has, app or data folder
+        ([] when that cannot be told: advice is never worth failing over)."""
+        pf = _panel_fetcher()
+        try:
+            return list(pf.installed())
+        except (OSError, pf.Fail):
+            return []
+
+    def _way_out(self, msg: str, b) -> str:
+        """`msg`, then the other browsers installed here that strike reads, as
+        the other way out (by name; never a bundle id)."""
+        msg = msg.rstrip(". ")
+        # only browsers whose app is here: a data folder can outlive its app
+        alts = [x for x in self._installed() if x.has_app and (b is None or x.key != b.key)]
+        if not alts:
+            return msg + "."
+        if self.setting == "auto":
+            return (f"{msg}. Or log in to the Stripe Dashboard in "
+                    f"{_join([x.name for x in alts[:4]], 'or')} and call again.")
+        return (f"{msg}. Browsers here that strike reads: {_join([x.name for x in alts[:5]])}; "
+                f"set browser to {_join([x.key for x in alts[:5]], 'or')}, or to auto (the "
+                "one you are logged in to the Dashboard with).")
+
+    def _held(self, found: list, default_key: str | None) -> tuple[list, list]:
+        """The browsers among `found` that hold a Dashboard cookie, in the
+        order to try them; and [(browser, why)] for stores closed to this
+        process. Names and dates only: nothing is decrypted."""
+        pf = _panel_fetcher()
+        held, blocked = [], []
+        for b in found:
+            try:
+                t = pf.last_dashboard_use(b)
+            except pf.Unreadable as e:
+                blocked.append((b, str(e)))
+                continue
+            except pf.Fail as e:
+                self._log(f"{b.name}: {e}")
+                continue
+            if t is not None:
+                held.append((b, t))
+        held.sort(key=lambda bt: (bt[0].key != default_key, bt[0].key != self._last, -bt[1]))
+        return [b for b, _ in held], blocked
+
+    def _wall_target(self, found: list, blocked: list, default: tuple) -> tuple[Any, str]:
+        """Where the login page opens when nobody is logged in: the default
+        browser when strike reads it, else the first installed one it reads
+        (Firefox and its family before the Keychain and Full Disk Access)."""
+        closed = {b.key for b, _ in blocked}
+        rank = {"gecko": 0, "chromium": 1, "safari": 2}
+        usable = sorted((b for b in found if b.key not in closed and b.has_app),
+                        key=lambda b: rank.get(b.family, 3))
+        for b in usable:
+            if b.key == default[0]:
+                return b, ""
+        if not usable:
+            return None, ""
+        note = (f"your default browser, {default[1]}, is not one strike reads"
+                if default[0] is None else "")
+        return usable[0], note
 
     def dir_label(self) -> str:
         return _tilde(self._dir)
@@ -209,9 +297,12 @@ class SessionManager:
         want = self.cfg.get("expected_email")
         if want and str(j.get("email") or "").lower() not in ("", want):
             return None         # saved for someone else: fetch, which says so
+        browser = str(j.get("browser") or "")
+        if browser:
+            self._last = browser
         return Session(cookie, j["uk"], j["csrf"], j.get("email", ""),
                        j.get("user_id", ""), j.get("account_id", ""),
-                       float(j.get("ts") or 0))
+                       float(j.get("ts") or 0), browser)
 
     def fetch(self, save: bool = True) -> Session:
         """A fresh session from the browser now (no wall). The standalone
@@ -225,59 +316,104 @@ class SessionManager:
         else is, BrowserUnreadable when the cookies cannot be read, and
         SessionError when Stripe does not answer."""
         pf = _panel_fetcher()
-        browser = self.browser
-        label = self.browser_label()
-        try:
-            sets = pf.cookie_sets(browser)
-        except pf.Unreadable as e:
-            raise BrowserUnreadable(str(e)) from e
-        except pf.Fail as e:
-            raise SessionError(f"{label}: {e}") from e
-        if not sets:
-            raise LoginNeeded(f"nobody is logged in to the Stripe Dashboard in {label}")
+        pinned = self._pinned()
+        default: tuple = (None, "")
+        blocked: list = []
+        if pinned is not None:
+            found, order = [pinned], [pinned]
+        else:
+            default = pf.default_browser()
+            found = self._installed()
+            order, blocked = self._held(found, default[0])
         account = self.cfg.get("account_id")
         want = self.cfg.get("expected_email")
         attempts: list[str] = []
         unreachable: list[str] = []
-        others: list[str] = []
-        for set_label, cookies in sets:
-            cookie = "; ".join(f"{k}={v}" for k, v in cookies)
+        broken: list[str] = []
+        unreadable: list[tuple[Any, str]] = []
+        others: dict[str, list[str]] = {}       # email → the browsers logged in as it
+        for b in order:
+            where = "" if pinned is not None else f"{b.name} "
             try:
-                j = pf.preloaded(cookie, account)
-            except pf.Unreachable as e:
-                unreachable.append(str(e))
+                sets = pf.cookie_sets(b)
+            except pf.Unreadable as e:
+                unreadable.append((b, str(e)))
                 continue
             except pf.Fail as e:
-                attempts.append(f"{set_label}: {e}")
+                broken.append(f"{b.name}: {e}")
                 continue
-            u = j.get("user")
-            user: dict = u if isinstance(u, dict) else {}
-            email = str(user.get("email") or "").lower()
-            if email and want and email != want:
-                attempts.append(f"{set_label}: logged in as someone else")
-                if email not in others:
-                    others.append(email)
-                continue
-            if not email or not j.get("session_api_key") or not j.get("csrf_token"):
-                attempts.append(f"{set_label}: " + ("nobody is logged in" if not email else
-                                                    "the session came back without a key"))
-                continue
-            if not want:
-                # the first login is trusted and remembered: from now on a
-                # login as anyone else is caught, not silently used
-                self._learn_email(email)
-            s = Session(cookie, j["session_api_key"], j["csrf_token"], email,
-                        str(user.get("id") or ""), account or "", time.time())
-            if save:
-                self._save(s)
-            return s
+            if not sets:
+                attempts.append(f"{where}nobody is logged in".strip())
+            for set_label, cookies in sets:
+                cookie = "; ".join(f"{k}={v}" for k, v in cookies)
+                try:
+                    j = pf.preloaded(cookie, account)
+                except pf.Unreachable as e:
+                    unreachable.append(str(e))
+                    continue
+                except pf.Fail as e:
+                    attempts.append(f"{where}{set_label}: {e}")
+                    continue
+                u = j.get("user")
+                user: dict = u if isinstance(u, dict) else {}
+                email = str(user.get("email") or "").lower()
+                if email and want and email != want:
+                    attempts.append(f"{where}{set_label}: logged in as someone else")
+                    names = others.setdefault(email, [])
+                    if b.name not in names:
+                        names.append(b.name)
+                    continue
+                if not email or not j.get("session_api_key") or not j.get("csrf_token"):
+                    attempts.append(f"{where}{set_label}: " + (
+                        "nobody is logged in" if not email else
+                        "the session came back without a key"))
+                    continue
+                if not want:
+                    # the first login is trusted and remembered: from now on a
+                    # login as anyone else is caught, not silently used
+                    self._learn_email(email)
+                s = Session(cookie, j["session_api_key"], j["csrf_token"], email,
+                            str(user.get("id") or ""), account or "", time.time(), b.key)
+                self._last = b.key
+                if pinned is None:
+                    self._log(f"auto: the Dashboard login was found in {b.name}")
+                if save:
+                    self._save(s)
+                return s
         if others:
-            raise WrongUser(self._wrong_user(label, others))
+            where_others = _join(list(dict.fromkeys(n for ns in others.values() for n in ns)))
+            raise WrongUser(self._wrong_user(where_others, list(others)))
+        if unreadable:
+            b, why = unreadable[0]
+            raise BrowserUnreadable(self._way_out(why, b))
         if unreachable and not attempts:
             raise SessionError("Stripe did not answer: " + "; ".join(unreachable[:2])
                                + ". Check the network and call again.")
-        raise LoginNeeded(f"nobody usable is logged in to the Stripe Dashboard in "
-                          f"{label} (" + "; ".join(attempts[:3]) + ")")
+        if broken and not attempts:
+            raise SessionError("; ".join(broken[:2]))
+        tried = (" (" + "; ".join(attempts[:3]) + ")") if attempts else ""
+        if pinned is not None:
+            raise LoginNeeded(f"nobody usable is logged in to the Stripe Dashboard in "
+                              f"{pinned.name}{tried}", target=pinned)
+        # a store closed to this process may hold the login; only the default
+        # browser's counts (every Mac has Safari, and a Chrome user's login
+        # page must not wait on Safari's Full Disk Access)
+        for b, why in blocked:
+            if b.key == default[0]:
+                raise BrowserUnreadable(self._way_out(why, b))
+        target, note = self._wall_target(found, blocked, default)
+        if target is None:
+            why = blocked[0][1] if blocked else (
+                "no browser strike reads is installed here (it reads Firefox and the "
+                "browsers built on it, Safari, Chrome, Chromium, Brave, Edge, Arc, "
+                "Vivaldi, Opera and Opera GX)")
+            if default[0] is None and default[1]:
+                why = f"your default browser, {default[1]}, is not one strike reads; {why}"
+            raise BrowserUnreadable(why.rstrip(". ") + ".")
+        checked = _join([b.name for b in found
+                         if b.has_app and b.key not in {x.key for x, _ in blocked}])
+        raise LoginNeeded(f"nobody is logged in to the Stripe Dashboard in {checked}{tried}",
+                          target=target, note=note)
 
     def _learn_email(self, email: str) -> None:
         self.cfg["expected_email"] = email
@@ -292,7 +428,8 @@ class SessionManager:
     def _wrong_user(self, label: str, others: list[str]) -> str:
         want = self.cfg.get("expected_email")
         origin = (self.cfg.get("origin") or {}).get("expected_email", "file")
-        who = ", ".join(others)
+        who = _join(others)
+        named, label = label, label.replace(" and ", " or ")   # "log in … in A or B"
         if origin == "learned":
             how = (f"strike learned {want} at its first login. To work as {who} now, "
                    "run session action=forget (or the CLI's `session forget`) and call "
@@ -307,7 +444,8 @@ class SessionManager:
                    f"set expected_email in {_tilde(self.cfg.get('source'))} to the user "
                    "who is logged in (the change takes effect when the MCP server, "
                    "panel or CLI restarts)")
-        return f"{label} is logged in to the Dashboard as {who}, not the expected user: {how}."
+        verb = "are" if " and " in named else "is"
+        return f"{named} {verb} logged in to the Dashboard as {who}, not the expected user: {how}."
 
     def _save(self, s: Session) -> None:
         pf = _panel_fetcher()
@@ -315,6 +453,7 @@ class SessionManager:
             pf.save_local(self._dir, self._name, {
                 "cookie": s.cookie, "uk": s.uk, "csrf": s.csrf, "ts": s.fetched_at,
                 "email": s.email, "user_id": s.user_id, "account_id": s.account_id,
+                "browser": s.browser,
             })
         except pf.Fail as e:
             raise SessionError(str(e)) from e
@@ -368,14 +507,19 @@ class SessionManager:
                     self._wall_failed = (time.monotonic(), str(w))
                 raise
 
-    def _open_login(self) -> bool:
-        """Raise the browser at the login page. False when it could not."""
+    def _open_login(self, b) -> bool:
+        """Raise browser `b` at the login page. False when it could not."""
         pf = _panel_fetcher()
         try:
             if pf.MAC:
-                app = pf.NAMES.get(self.browser, ("", ""))[1]
-                r = subprocess.run(["open", "-a", app, LOGIN_URL], check=False,
-                                   timeout=30, capture_output=True)
+                app = pf.app_for(b, prefer=pf.default_bundle() or "")
+                if app is not None:
+                    cmd = ["open", "-a", str(app), LOGIN_URL]
+                elif b.bundles:
+                    cmd = ["open", "-b", b.bundles[0], LOGIN_URL]
+                else:
+                    return False
+                r = subprocess.run(cmd, check=False, timeout=30, capture_output=True)
                 return r.returncode == 0
             if pf.LINUX:
                 exe = shutil.which("firefox") or shutil.which("xdg-open")
@@ -394,14 +538,17 @@ class SessionManager:
         lands (the probe sweep's 2026-12-12 flow, now on first use too).
         Timeout (config, default 300 s), a declined prompt, or a failure a
         login cannot fix raises."""
-        label = self.browser_label()
+        target = getattr(cause, "target", None)
+        note = getattr(cause, "note", "")
+        label = target.name if target is not None else self.browser_label()
         # the config refuses anything outside 1–3600 s; never wait forever
         cap = min(max(float(self.cfg.get("login_wall_timeout_s") or 0), 1.0), 3600.0)
-        opened = self._open_login()
+        opened = self._open_login(target) if target is not None else False
         want = self.cfg.get("expected_email")
         where = (f"the login page is open in {label}" if opened
                  else f"open {LOGIN_URL} in {label}")
-        text = (f"Stripe login needed: {where}. Log in{' as ' + want if want else ''}; "
+        text = (f"Stripe login needed: {where}" + (f" ({note})" if note else "")
+                + f". Log in{' as ' + want if want else ''}; "
                 f"strike checks every {WALL_POLL_S:.0f} s for up to {cap:.0f} s.")
         self._log(f"login wall: {cause}; {text}")
         ui = self.ui
@@ -442,7 +589,9 @@ class SessionManager:
                             raise       # a login would not fix these
                         self._log(f"login wall: {e}")
                     else:
-                        self._say(ui, f"logged in as {s.email}; carrying on")
+                        seen = _panel_fetcher().browser_name(s.browser) if s.browser else ""
+                        self._say(ui, f"logged in as {s.email}" + (f" in {seen}" if seen else "")
+                                  + "; carrying on")
                         return s
                     next_poll = time.monotonic() + WALL_POLL_S
                 elapsed = time.monotonic() - t0
@@ -528,13 +677,19 @@ class SessionManager:
                "email_from": origin.get("expected_email", "file"),
                "allow_writes": bool(self.cfg.get("allow_writes"))}
         try:
-            out["browser"] = self.browser_label()
-        except SessionError as e:
-            out["browser"] = f"{self.cfg['session']['browser']} — {e}"
-        try:
             s = self._load_disk()
         except Exception:  # noqa: BLE001 — status never fails
             s = None
+        if self.setting != "auto":
+            try:
+                pinned = self._pinned()
+                out["browser"] = pinned.name if pinned is not None else self.setting
+            except SessionError as e:
+                out["browser"] = f"{self.setting} — {e}"
+        elif s is not None and s.browser:
+            out["browser"] = f"auto — the session came from {_panel_fetcher().browser_name(s.browser)}"
+        else:
+            out["browser"] = "auto — the browser you are logged in to the Dashboard with, found at the first call"
         out["session"] = s.describe() if s else "none on disk (fetched at the first call)"
         return out
 

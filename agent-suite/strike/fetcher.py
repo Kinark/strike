@@ -10,11 +10,18 @@ session_api_key (uk_live_...) + csrf token at GET /ajax/preloaded; `accounts`
 lists the login's accounts; `save_local` keeps the session 0600 under the
 session dir. Sessions live only there, never in the repo, never printed.
 
-Browsers: Firefox (macOS, Linux), Safari (macOS; needs Full Disk Access for
-the app running strike), and on macOS the Chromium family — Chrome, Chromium,
-Brave, Edge, Arc, Vivaldi — whose cookies are encrypted with a key macOS keeps
+Browsers: Firefox (macOS, Linux) and, on macOS, every browser built on it
+(Zen, LibreWolf, Waterfox, Floorp, …: found from the app's own
+application.ini, not from a list); Safari (needs Full Disk Access for the app
+running strike); and the Chromium family — Chrome, Chromium, Brave, Edge, Arc,
+Vivaldi, Opera, Opera GX — whose cookies are encrypted with a key macOS keeps
 in the Keychain: the first read asks the user to allow it ("Always Allow"
 stops the question). The key lives in this process only.
+
+`installed` lists the ones this user has; `last_dashboard_use` says whether a
+store holds a Dashboard login from cookie names and dates alone (nothing is
+decrypted, the Keychain is not asked), so "auto" (session.py) can find the
+browser the user is logged in with before reading any secret.
 
 Run standalone: python3 -I strike/fetcher.py [--check]
 Exit: 0 saved (or verified with --check), 1 failure, 2 usage.
@@ -31,6 +38,7 @@ import hashlib
 import json
 import os
 import plistlib
+import re
 import shutil
 import sqlite3
 import struct
@@ -41,6 +49,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 BASE = "https://dashboard.stripe.com"
@@ -63,42 +72,67 @@ class Unreachable(Fail):
     """Stripe did not answer (network, timeout, 5xx). Not a login problem."""
 
 
-# browser key → (display name, app name for `open -a`)
-NAMES = {
-    "firefox": ("Firefox", "Firefox"),
-    "safari": ("Safari", "Safari"),
-    "chrome": ("Google Chrome", "Google Chrome"),
-    "chromium": ("Chromium", "Chromium"),
-    "brave": ("Brave", "Brave Browser"),
-    "edge": ("Microsoft Edge", "Microsoft Edge"),
-    "arc": ("Arc", "Arc"),
-    "vivaldi": ("Vivaldi", "Vivaldi"),
-}
+# ---------- which browsers ----------
 
-# Chromium family on macOS: profile root under ~/Library/Application Support,
-# and the Keychain item (service, account) holding the cookie key
+APP_SUPPORT = "Library/Application Support"
+SAFARI_COOKIES = "Library/Containers/com.apple.Safari/Data/Library/Cookies"
+# where installed browsers are looked for, one level deep
+APP_DIRS: tuple[str, ...] = ("/Applications", "~/Applications", "/Applications/Setapp")
+
+
+@dataclass(frozen=True)
+class Browser:
+    """A cookie store strike reads, and the app that keeps it."""
+    key: str                            # the `browser` setting that names it
+    name: str                           # what its user calls it
+    family: str                         # "gecko", "chromium" or "safari"
+    roots: tuple[Path, ...]             # its data folder(s)
+    apps: tuple[str, ...] = ()          # its app bundles' file names
+    bundles: tuple[str, ...] = ()       # their bundle ids, lowercase
+    keychain: tuple[str, str] | None = None     # Chromium: (service, account)
+    has_app: bool = False               # its app is installed (set by `installed`):
+                                        # a data folder can outlive the app
+
+    @property
+    def asks(self) -> str:
+        """What macOS may ask before strike reads it ("" for nothing)."""
+        return {"chromium": "the Keychain", "safari": "Full Disk Access"}.get(self.family, "")
+
+
+# The Chromium family. A fork's data folder and Keychain item cannot be read
+# off its app, so each row was checked against sources (2026-12-15):
+# Chromium's components/os_crypt/common/keychain_password_mac.mm (Chrome,
+# Chromium); yt-dlp 2026.12.12 cookies.py and rookie 0.5.6 config.json (Brave,
+# Edge, Vivaldi, Opera; rookie alone for Arc and Opera GX); Homebrew's casks
+# (folders, app names, bundle ids). Opera keeps its cookies at the top of its
+# folder, not in profile folders. A wrong Keychain item is reported as
+# missing, never guessed at.
 CHROMIUM = {
-    "chrome": ("Google/Chrome", "Chrome Safe Storage", "Chrome"),
-    "chromium": ("Chromium", "Chromium Safe Storage", "Chromium"),
-    "brave": ("BraveSoftware/Brave-Browser", "Brave Safe Storage", "Brave"),
-    "edge": ("Microsoft Edge", "Microsoft Edge Safe Storage", "Microsoft Edge"),
-    "arc": ("Arc/User Data", "Arc Safe Storage", "Arc"),
-    "vivaldi": ("Vivaldi", "Vivaldi Safe Storage", "Vivaldi"),
+    # key: (name, folder under Application Support, (Keychain service, account),
+    #       app bundles, bundle ids)
+    "chrome": ("Google Chrome", "Google/Chrome", ("Chrome Safe Storage", "Chrome"),
+               ("Google Chrome.app",), ("com.google.chrome",)),
+    "chromium": ("Chromium", "Chromium", ("Chromium Safe Storage", "Chromium"),
+                 ("Chromium.app",),
+                 ("org.chromium.chromium", "io.ungoogled-software.ungoogled-chromium")),
+    "brave": ("Brave", "BraveSoftware/Brave-Browser", ("Brave Safe Storage", "Brave"),
+              ("Brave Browser.app",), ("com.brave.browser",)),
+    "edge": ("Microsoft Edge", "Microsoft Edge",
+             ("Microsoft Edge Safe Storage", "Microsoft Edge"),
+             ("Microsoft Edge.app",), ("com.microsoft.edgemac",)),
+    "arc": ("Arc", "Arc/User Data", ("Arc Safe Storage", "Arc"),
+            ("Arc.app",), ("company.thebrowser.browser",)),
+    "vivaldi": ("Vivaldi", "Vivaldi", ("Vivaldi Safe Storage", "Vivaldi"),
+                ("Vivaldi.app",), ("com.vivaldi.vivaldi",)),
+    "opera": ("Opera", "com.operasoftware.Opera", ("Opera Safe Storage", "Opera"),
+              ("Opera.app",), ("com.operasoftware.opera",)),
+    "opera-gx": ("Opera GX", "com.operasoftware.OperaGX", ("Opera Safe Storage", "Opera"),
+                 ("Opera GX.app",), ()),
 }
-
-# the default browser's bundle id → browser key
-BUNDLES = {
-    "org.mozilla.firefox": "firefox",
-    "org.mozilla.firefoxdeveloperedition": "firefox",
-    "org.mozilla.nightly": "firefox",
-    "com.apple.safari": "safari",
-    "com.google.chrome": "chrome",
-    "org.chromium.chromium": "chromium",
-    "com.brave.browser": "brave",
-    "com.microsoft.edgemac": "edge",
-    "company.thebrowser.browser": "arc",
-    "com.vivaldi.vivaldi": "vivaldi",
-}
+# Firefox, its Developer Edition and Nightly share one data folder
+FIREFOX_APPS = ("Firefox.app", "Firefox Developer Edition.app", "Firefox Nightly.app")
+FIREFOX_BUNDLES = ("org.mozilla.firefox", "org.mozilla.firefoxdeveloperedition",
+                   "org.mozilla.nightly")
 
 # apps that commonly run strike, for "give <app> Full Disk Access"
 HOST_APPS = {
@@ -113,8 +147,66 @@ HOST_APPS = {
 }
 
 
+def _firefox_browser() -> Browser:
+    return Browser("firefox", "Firefox", "gecko", tuple(_firefox_roots()),
+                   FIREFOX_APPS, FIREFOX_BUNDLES)
+
+
+def _safari_browser() -> Browser:
+    return Browser("safari", "Safari", "safari", (Path.home() / SAFARI_COOKIES,),
+                   ("Safari.app",), ("com.apple.safari",))
+
+
+def _chromium_browser(key: str) -> Browser:
+    name, folder, keychain, apps, bundles = CHROMIUM[key]
+    return Browser(key, name, "chromium", (Path.home() / APP_SUPPORT / folder,),
+                   apps, bundles, keychain)
+
+
+def curated() -> list[Browser]:
+    """The browsers strike knows by name on this system, installed or not.
+    Nothing is read."""
+    if LINUX:
+        return [_firefox_browser()]
+    if not MAC:
+        return []
+    return ([_firefox_browser()] + [_chromium_browser(k) for k in CHROMIUM]
+            + [_safari_browser()])
+
+
+def _canon(s: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", s.lower())
+
+
+def _slug(s: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", s.lower()).strip("-")
+
+
+def _names(b: Browser) -> set[str]:
+    return {_canon(b.key), _canon(b.name)} | {_canon(a.removesuffix(".app")) for a in b.apps}
+
+
+def find(setting: str) -> Browser | None:
+    """The browser a `browser` setting names: a key ("brave", "opera-gx"), a
+    name ("Google Chrome"), an app ("Brave Browser"), or an installed browser
+    built on Firefox by its app's name ("zen", "librewolf"). None when strike
+    reads no such browser here. Known names are resolved without reading
+    anything."""
+    want = _canon(setting)
+    if not want:
+        return None
+    for b in curated():
+        if want in _names(b):
+            return b
+    for b in installed():
+        if b.family == "gecko" and want in _names(b):
+            return b
+    return None
+
+
 def browser_name(browser: str) -> str:
-    return NAMES.get(browser, (browser.capitalize(), ""))[0]
+    b = next((x for x in curated() if x.key == browser), None)
+    return b.name if b else browser
 
 
 def host_app() -> str:
@@ -133,64 +225,269 @@ def applies(domain: str, path: str) -> bool:
     return host_ok and path in ("", "/")
 
 
-def default_browser() -> tuple[str | None, str]:
-    """The system's default browser as (browser key or None, what it is).
-    macOS: LaunchServices' https handler (Safari when none is set). Linux:
-    Firefox, the one browser read there."""
+# -- installed apps (macOS) --
+
+def _plist(path: Path) -> dict:
+    try:
+        with open(path, "rb") as f:
+            doc = plistlib.load(f)
+    except (OSError, ValueError):       # InvalidFileException is a ValueError
+        return {}
+    return doc if isinstance(doc, dict) else {}
+
+
+def _app_paths() -> list[Path]:
+    out: list[Path] = []
+    for d in APP_DIRS:
+        base = Path(d).expanduser()
+        try:
+            names = sorted(n for n in os.listdir(base) if n.endswith(".app"))
+        except OSError:
+            continue
+        out += [base / n for n in names]
+    return out
+
+
+def _app_info(app: Path) -> tuple[str, str]:
+    """(bundle id lowercased, the name the user sees) of an app; "" when unknown."""
+    info = _plist(app / "Contents/Info.plist")
+    bid = info.get("CFBundleIdentifier")
+    name = info.get("CFBundleDisplayName") or info.get("CFBundleName") or app.stem
+    return (bid.lower() if isinstance(bid, str) else ""), str(name)
+
+
+def _gecko(app: Path) -> Browser | None:
+    """A browser built on Firefox, from its own declarations. application.ini
+    names its data folder — on macOS Gecko keeps profiles in
+    ~/Library/Application Support/<Profile, else Name> and ignores the vendor
+    (toolkit/xre/nsXREDirProvider.cpp, AppendProfilePath) — and Info.plist
+    says it opens web links (Thunderbird is Gecko too)."""
+    ini_path = app / "Contents/Resources/application.ini"
+    if not ini_path.is_file():
+        return None
+    info = _plist(app / "Contents/Info.plist")
+    schemes = {s for t in info.get("CFBundleURLTypes") or [] if isinstance(t, dict)
+               for s in t.get("CFBundleURLSchemes") or [] if isinstance(s, str)}
+    if "https" not in schemes:
+        return None
+    ini = configparser.ConfigParser(interpolation=None)
+    try:
+        ini.read(ini_path, encoding="utf-8")
+        sect = ini["App"]
+        folder = (sect.get("Profile") or sect.get("Name") or "").strip()
+    except (configparser.Error, UnicodeDecodeError, KeyError):
+        return None
+    rel = Path(folder)
+    if not folder or rel.is_absolute() or ".." in rel.parts:
+        return None
+    bid = info.get("CFBundleIdentifier")
+    name = str(info.get("CFBundleDisplayName") or info.get("CFBundleName") or app.stem)
+    return Browser(_slug(name) or _slug(folder), name, "gecko",
+                   (Path.home() / APP_SUPPORT / rel,), (app.name,),
+                   (bid.lower(),) if isinstance(bid, str) else ())
+
+
+def _same_dir(a: Path, b: Path) -> bool:
+    return str(a).lower() == str(b).lower()     # APFS is case-insensitive by default
+
+
+def installed() -> list[Browser]:
+    """The browsers strike reads that this user has (the app is installed or
+    its data folder exists): Firefox and its family first (nothing to ask),
+    then the Chromium family (the Keychain), then Safari (Full Disk Access)."""
     if LINUX:
-        return "firefox", "firefox"
+        ff = replace(_firefox_browser(), has_app=bool(shutil.which("firefox")))
+        return [ff] if ff.has_app or any(r.is_dir() for r in ff.roots) else []
     if not MAC:
-        return None, sys.platform
+        return []
+    paths = _app_paths()
+    files = {p.name for p in paths}
+    ff = _firefox_browser()
+    gecko = [replace(g, has_app=True) for g in map(_gecko, paths) if g is not None]
+    ff_app = bool(files & set(ff.apps)) or any(_same_dir(g.roots[0], ff.roots[0]) for g in gecko)
+    out: list[Browser] = []
+    if ff_app or any(r.is_dir() for r in ff.roots):
+        out.append(replace(ff, has_app=ff_app))
+    for g in gecko:
+        if not any(_same_dir(g.roots[0], b.roots[0]) for b in out):
+            out.append(g)
+    for k in CHROMIUM:
+        b = _chromium_browser(k)
+        has = bool(files & set(b.apps))
+        if has or b.roots[0].is_dir():
+            out.append(replace(b, has_app=has))
+    out.append(replace(_safari_browser(), has_app=True))    # part of macOS
+    return out
+
+
+def app_for(b: Browser, prefer: str = "") -> Path | None:
+    """The installed app that keeps b's store; the one whose bundle id is
+    `prefer` when several do (Firefox, its Developer Edition and Nightly)."""
+    if not MAC:
+        return None
+    hits = sorted((p for p in _app_paths() if p.name in b.apps),
+                  key=lambda p: b.apps.index(p.name))
+    if prefer:
+        for p in hits:
+            if _app_info(p)[0] == prefer:
+                return p
+    if hits:
+        return hits[0]
+    safari = Path("/Applications/Safari.app")
+    return safari if b.key == "safari" and safari.exists() else None
+
+
+def _bundle_key(bid: str) -> str | None:
+    """The browser key of an app's bundle id, or None when strike does not read it."""
+    for b in curated():
+        if bid in b.bundles:
+            return b.key
+    for p in _app_paths():
+        if _app_info(p)[0] != bid:
+            continue
+        for b in curated():
+            if p.name in b.apps:
+                return b.key
+        g = _gecko(p)
+        if g is None:
+            return None
+        return "firefox" if _same_dir(g.roots[0], _firefox_browser().roots[0]) else g.key
+    return None
+
+
+def app_name(bid: str) -> str:
+    """What the user calls the app with this bundle id ("" when it is not found)."""
+    if MAC and re.fullmatch(r"[a-z0-9][a-z0-9.-]{0,254}", bid or ""):
+        for p in _app_paths():
+            got, name = _app_info(p)
+            if got == bid:
+                return name
+    return ""
+
+
+def default_bundle() -> str | None:
+    """The bundle id (lowercased) of the app macOS opens https links with:
+    LaunchServices' handler, Safari when none is set. None when unreadable."""
     p = (Path.home() / "Library/Preferences/com.apple.LaunchServices"
          / "com.apple.launchservices.secure.plist")
     try:
         doc = plistlib.loads(p.read_bytes())
     except FileNotFoundError:
-        return "safari", "com.apple.safari"
-    except (OSError, ValueError, plistlib.InvalidFileException):
-        return None, "unreadable LaunchServices preferences"
+        return "com.apple.safari"
+    except (OSError, ValueError):
+        return None
     found = {}
     for h in doc.get("LSHandlers", []) if isinstance(doc, dict) else []:
         if isinstance(h, dict) and h.get("LSHandlerURLScheme") in ("https", "http"):
             found[h["LSHandlerURLScheme"]] = str(h.get("LSHandlerRoleAll") or "").lower()
-    bid = found.get("https") or found.get("http") or "com.apple.safari"
-    return BUNDLES.get(bid), bid
+    return found.get("https") or found.get("http") or "com.apple.safari"
 
 
-def cookie_sets(browser: str) -> list[tuple[str, list[tuple[str, str]]]]:
+def default_browser() -> tuple[str | None, str]:
+    """The system's default browser as (browser key or None, what the user
+    calls it). macOS: LaunchServices' https handler (Safari when none is set);
+    Linux: Firefox, the one browser read there."""
+    if LINUX:
+        return "firefox", "Firefox"
+    if not MAC:
+        return None, sys.platform
+    bid = default_bundle()
+    if bid is None:
+        return None, "unknown (LaunchServices' preferences could not be read)"
+    key = _bundle_key(bid)
+    if key is not None:
+        b = next((x for x in curated() if x.key == key), None)
+        return key, (b.name if b else app_name(bid) or key)
+    return None, app_name(bid) or "an app strike does not know"
+
+
+def cookie_sets(browser: Browser | str) -> list[tuple[str, list[tuple[str, str]]]]:
     """Every cookie set (profile, container) of `browser` that carries
     dashboard.stripe.com cookies, most likely first."""
-    if browser == "firefox":
-        return firefox_cookie_sets()
-    if browser == "safari":
+    b = browser if isinstance(browser, Browser) else find(browser)
+    if b is None:
+        raise Unreadable(f"strike does not read a browser called {browser!r}")
+    if b.family == "gecko":
+        return firefox_cookie_sets(b.roots, b.name)
+    if b.family == "safari":
         return safari_cookie_sets()
-    if browser in CHROMIUM:
-        return chromium_cookie_sets(browser)
-    raise Unreadable(f"strike cannot read {browser!r}; set browser to one of "
-                     f"{', '.join(NAMES)}")
+    return chromium_cookie_sets(b.key, b.roots[0])
 
 
-# ---------- Firefox ----------
+def last_dashboard_use(b: Browser) -> float | None:
+    """When b's store last sent an unexpired cookie of the Dashboard's own
+    (host-only on dashboard.stripe.com: the Stripe website sets its cookies on
+    .stripe.com, so only a store used for the Dashboard has one), in unix
+    seconds; None when it holds none. Reads names and dates only: nothing is
+    decrypted and the Keychain is not asked. Unreadable when the store is
+    closed to this process (Safari without Full Disk Access)."""
+    now = time.time()
+    best: float | None = None
+    if b.family == "safari":
+        path = b.roots[0] / "Cookies.binarycookies"
+        try:
+            data = path.read_bytes()
+        except FileNotFoundError:
+            return None
+        except PermissionError as e:
+            raise Unreadable(_safari_denied()) from e
+        if data[:4] != b"cook":
+            return None
+        try:
+            for dom, _path, _name, _val, expiry, created in _binarycookies(data):
+                if dom.lower() == HOST and expiry >= now:
+                    best = max(best or 0.0, created)
+        except (struct.error, ValueError, IndexError):
+            return None
+        return best
+    with tempfile.TemporaryDirectory() as tmp:
+        if b.family == "gecko":
+            for prof in _gecko_profiles(b.roots):
+                with _copy_of(prof / "cookies.sqlite", tmp) as con:
+                    rows = con.execute("select expiry, lastAccessed from moz_cookies "
+                                       "where host = ?", (HOST,)).fetchall()
+                for expiry, last in rows:
+                    exp = expiry / 1000 if expiry > 1e11 else expiry
+                    if not (exp and exp < now):
+                        best = max(best or 0.0, (last or 0) / 1e6)
+            return best
+        for db in _chromium_dbs(b.roots[0]):
+            with _copy_of(db, tmp) as con:
+                cols = {r[1] for r in con.execute("pragma table_info(cookies)")}
+                if not cols:
+                    continue
+                part = "top_frame_site_key" if "top_frame_site_key" in cols else "''"
+                rows = con.execute(f"select expires_utc, last_access_utc, {part} "
+                                   "from cookies where host_key = ?", (HOST,)).fetchall()
+            for expires, access, partition in rows:
+                if partition or (expires and expires / 1e6 - _CHROMIUM_EPOCH < now):
+                    continue
+                best = max(best or 0.0, (access or 0) / 1e6 - _CHROMIUM_EPOCH)
+    return best
+
+
+# ---------- Firefox and its family ----------
 
 def _firefox_roots() -> list[Path]:
     h = Path.home()
     if MAC:
-        return [h / "Library/Application Support/Firefox"]
+        return [h / APP_SUPPORT / "Firefox"]
     if LINUX:
-        return [h / ".mozilla/firefox", h / "snap/firefox/common/.mozilla/firefox",
+        xdg = Path(os.environ.get("XDG_CONFIG_HOME") or h / ".config")
+        # Firefox 147+ keeps new installs under XDG_CONFIG_HOME (bug 259356)
+        return [xdg / "mozilla/firefox", h / ".mozilla/firefox",
+                h / "snap/firefox/common/.mozilla/firefox",
+                h / ".var/app/org.mozilla.firefox/config/mozilla/firefox",
                 h / ".var/app/org.mozilla.firefox/.mozilla/firefox"]
     return []
 
 
-def firefox_cookie_sets() -> list[tuple[str, list[tuple[str, str]]]]:
-    roots = [r for r in _firefox_roots() if r.is_dir()]
-    if not roots:
-        if not (MAC or LINUX):
-            raise Unreadable(f"strike reads browser logins on macOS and Linux, not {sys.platform}")
-        raise Unreadable("Firefox has never run for this user (no profile folder): "
-                         "set browser to the one you use for the Stripe Dashboard")
+def _gecko_profiles(roots) -> list[Path]:
+    """Every profile folder under these data folders that has a cookie store."""
     profiles: set[Path] = set()
     for root in roots:
+        if not root.is_dir():
+            continue
         ini = configparser.ConfigParser(interpolation=None)
         try:
             ini.read(root / "profiles.ini", encoding="utf-8")
@@ -202,24 +499,30 @@ def firefox_cookie_sets() -> list[tuple[str, list[tuple[str, str]]]]:
                 profiles.add(p if p.is_absolute() else root / p)
         profiles |= {Path(p).parent for p in glob.glob(str(root / "*/cookies.sqlite"))}
         profiles |= {Path(p).parent for p in glob.glob(str(root / "Profiles/*/cookies.sqlite"))}
+    return sorted(p for p in profiles if (p / "cookies.sqlite").exists())
+
+
+def firefox_cookie_sets(roots=None, name: str = "Firefox") -> list[tuple[str, list[tuple[str, str]]]]:
+    roots = [r for r in (_firefox_roots() if roots is None else roots) if r.is_dir()]
+    if not roots:
+        if not (MAC or LINUX):
+            raise Unreadable(f"strike reads browser logins on macOS and Linux, not {sys.platform}")
+        raise Unreadable(f"{name} has never run for this user (no profile folder)")
     now = time.time()
     out = []
     with tempfile.TemporaryDirectory() as tmp:  # 0700; the copy holds live cookies
-        for prof in sorted(profiles):
-            db = prof / "cookies.sqlite"
-            if not db.exists():
-                continue
-            with _copy_of(db, tmp) as con:
+        for prof in _gecko_profiles(roots):
+            with _copy_of(prof / "cookies.sqlite", tmp) as con:
                 rows = con.execute(
                     "select host, path, name, value, expiry, originAttributes, lastAccessed "
                     "from moz_cookies where host like '%stripe.com'").fetchall()
             groups: dict[str, dict] = {}
-            for host, path, name, value, expiry, oattr, last in rows:
+            for host, path, cname, value, expiry, oattr, last in rows:
                 exp = expiry / 1000 if expiry > 1e11 else expiry  # newer Firefox stores ms
                 if exp and exp < now or not applies(host, path):
                     continue
                 g = groups.setdefault(oattr or "", {"last": 0, "c": {}})
-                g["c"][name] = value
+                g["c"][cname] = value
                 g["last"] = max(g["last"], last or 0)
             # unpartitioned cookies first, then containers, newest first
             for oattr, g in sorted(groups.items(), key=lambda kv: (kv[0] != "", -kv[1]["last"])):
@@ -254,21 +557,23 @@ def _copy_of(db: Path, tmp: str):
 
 # ---------- Safari ----------
 
+def _safari_denied() -> str:
+    app = host_app()
+    return (f"macOS keeps Safari's cookies behind Full Disk Access, and {app} does not "
+            f"have it. Give {app} Full Disk Access (System Settings → Privacy & Security "
+            "→ Full Disk Access), quit and reopen it, then call again")
+
+
 def safari_cookie_sets() -> list[tuple[str, list[tuple[str, str]]]]:
     if not MAC:
         raise Unreadable("Safari is read on macOS only")
-    path = Path.home() / "Library/Containers/com.apple.Safari/Data/Library/Cookies/Cookies.binarycookies"
+    path = Path.home() / SAFARI_COOKIES / "Cookies.binarycookies"
     try:
         data = path.read_bytes()
     except FileNotFoundError:
         return []
     except PermissionError as e:
-        app = host_app()
-        raise Unreadable(
-            f"macOS keeps Safari's cookies behind Full Disk Access, and {app} does not "
-            f"have it. Give {app} Full Disk Access (System Settings → Privacy & Security "
-            "→ Full Disk Access), quit and reopen it, then call again — or set browser "
-            "to firefox") from e
+        raise Unreadable(_safari_denied()) from e
     if data[:4] != b"cook":
         raise Fail(f"{path.name} is not a binarycookies file")
     try:
@@ -278,10 +583,15 @@ def safari_cookie_sets() -> list[tuple[str, list[tuple[str, str]]]]:
     return [("Safari", list(found.items()))] if found else []
 
 
-def _parse_binarycookies(data: bytes) -> dict[str, str]:
+_MAC_EPOCH = 978307200      # seconds from 1970-01-01 to 2001-01-01
+
+
+def _binarycookies(data: bytes):
+    """Every cookie in a Cookies.binarycookies file as (domain, path, name,
+    value, expiry, created), times in unix seconds."""
     (npages,) = struct.unpack(">I", data[4:8])
     sizes = struct.unpack(f">{npages}I", data[8:8 + 4 * npages])
-    pos, now, found = 8 + 4 * npages, time.time(), {}
+    pos = 8 + 4 * npages
     for size in sizes:
         page = data[pos:pos + size]
         pos += size
@@ -290,14 +600,20 @@ def _parse_binarycookies(data: bytes) -> dict[str, str]:
             (csize,) = struct.unpack("<I", page[off:off + 4])
             c = page[off:off + csize]
             dom_o, name_o, path_o, val_o = struct.unpack("<4I", c[16:32])
-            (expiry,) = struct.unpack("<d", c[40:48])
+            expiry, created = struct.unpack("<2d", c[40:56])
 
             def s(o: int) -> str:
                 return c[o:c.index(b"\0", o)].decode("utf-8", "replace")
 
-            if expiry + 978307200 < now or not applies(s(dom_o), s(path_o)):  # Mac epoch is 2001
-                continue
-            found[s(name_o)] = s(val_o)
+            yield (s(dom_o), s(path_o), s(name_o), s(val_o),
+                   expiry + _MAC_EPOCH, created + _MAC_EPOCH)
+
+
+def _parse_binarycookies(data: bytes) -> dict[str, str]:
+    now, found = time.time(), {}
+    for dom, path, name, value, expiry, _created in _binarycookies(data):
+        if expiry >= now and applies(dom, path):
+            found[name] = value
     return found
 
 
@@ -329,7 +645,7 @@ def keychain_password(service: str, account: str) -> bytes:
     if r.returncode != 0 or not r.stdout.strip():
         raise Unreadable(f"macOS did not release {service!r} from the Keychain "
                          f"(security exited {r.returncode}): call again and choose "
-                         "Allow — Always Allow stops the question — or use Firefox")
+                         "Allow (Always Allow stops the question)")
     return r.stdout.rstrip(b"\r\n")
 
 
@@ -339,7 +655,7 @@ def chromium_key(browser: str, password_fn=None) -> bytes:
     with _KEYS_LOCK:
         key = _KEYS.get(browser)
         if key is None:
-            _, service, account = CHROMIUM[browser]
+            service, account = CHROMIUM[browser][2]
             pw = (password_fn or keychain_password)(service, account)
             key = hashlib.pbkdf2_hmac("sha1", pw, b"saltysalt", 1003, 16)
             _KEYS[browser] = key
@@ -395,20 +711,19 @@ def chromium_cookie_sets(browser: str, root: Path | None = None,
     if not MAC:
         raise Unreadable(f"{browser_name(browser)} is read on macOS only; on this "
                          "system strike reads Firefox")
-    rel = CHROMIUM[browser][0]
-    root = root or Path.home() / "Library/Application Support" / rel
+    rel = CHROMIUM[browser][1]
+    root = root or Path.home() / APP_SUPPORT / rel
     if not root.is_dir():
         raise Unreadable(f"{browser_name(browser)} has never run for this user (no "
-                         f"{rel} folder): set browser to the one you use for the "
-                         "Stripe Dashboard")
-    dbs = sorted(set(glob.glob(str(root / "*/Cookies")))
-                 | set(glob.glob(str(root / "*/Network/Cookies"))))
+                         f"{rel} folder)")
+    dbs = _chromium_dbs(root)
     now = time.time()
     found: list[tuple[float, str, list[tuple[str, str]]]] = []
     undecryptable = 0
     with tempfile.TemporaryDirectory() as tmp:
-        for db in map(Path, dbs):
-            profile = db.parent.parent.name if db.parent.name == "Network" else db.parent.name
+        for db in dbs:
+            home = db.parent.parent if db.parent.name == "Network" else db.parent
+            profile = "Default" if home == root else home.name
             with _copy_of(db, tmp) as con:
                 cols = {r[1] for r in con.execute("pragma table_info(cookies)")}
                 if not cols:
@@ -453,6 +768,16 @@ def chromium_cookie_sets(browser: str, root: Path | None = None,
 
 def chrome_cookie_sets() -> list[tuple[str, list[tuple[str, str]]]]:
     return chromium_cookie_sets("chrome")
+
+
+def _chromium_dbs(root: Path) -> list[Path]:
+    """A Chromium store's cookie databases: one per profile folder (Default,
+    Profile 1, …; Network/Cookies since Chrome 96), or at the top of the
+    folder (Opera)."""
+    found: set[str] = set()
+    for pattern in ("Cookies", "Network/Cookies", "*/Cookies", "*/Network/Cookies"):
+        found |= set(glob.glob(str(root / pattern)))
+    return sorted(map(Path, found))
 
 
 # ---------- Stripe ----------
@@ -543,7 +868,8 @@ def save_local(dir_: Path, name: str, s: dict) -> Path:
     write_private(dir_ / f"{name}_curl.txt", s["cookie"] + "\n")
     write_private(dir_ / f"{name}_sess.json", json.dumps(
         {"uk": s["uk"], "csrf": s["csrf"], "ts": time.time(), "email": s["email"],
-         "user_id": s["user_id"], "account_id": s["account_id"]}))
+         "user_id": s["user_id"], "account_id": s["account_id"],
+         "browser": s.get("browser", "")}))
     return dir_
 
 
@@ -564,7 +890,7 @@ def main() -> int:
     except (config_mod.ConfigError, sess_mod.SessionError) as e:
         print(f"FAILED: {e}", file=sys.stderr)
         return 1
-    print(f"{mgr.browser_label()}: /ajax/preloaded 200, {s.email}"
+    print(f"{browser_name(s.browser) or mgr.browser_label()}: /ajax/preloaded 200, {s.email}"
           + (" — --check, nothing saved" if a.check else f" — saved under {mgr.dir_label()} (0600)"))
     return 0
 

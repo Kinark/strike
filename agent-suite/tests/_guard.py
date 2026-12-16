@@ -33,7 +33,7 @@ def no_identity(*_a, **_k):
 
 FETCHER = ("firefox_cookie_sets", "safari_cookie_sets", "chromium_cookie_sets",
            "chrome_cookie_sets", "keychain_password", "preloaded", "accounts",
-           "default_browser")
+           "default_browser", "default_bundle", "installed", "last_dashboard_use")
 REAL = {name: getattr(fetcher_mod, name) for name in FETCHER}
 REAL["learn"] = config_mod.learn
 REAL["identity"] = config_mod.identity
@@ -45,4 +45,5 @@ if not getattr(fetcher_mod, "_GUARDED", False):
     config_mod.learn = no_identity
     config_mod.identity = lambda name: {}       # nothing learned unless a test says so
     sess_mod.SessionManager._open_login = no_browser
+    fetcher_mod.APP_DIRS = ()       # no real /Applications unless a test sets its own
     fetcher_mod._GUARDED = True

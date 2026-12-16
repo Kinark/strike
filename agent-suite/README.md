@@ -19,8 +19,14 @@ answering for the sandbox). Every answer is liveness-checked.
 Nothing has to be configured. Install it (see "Use"), log in to the Stripe
 Dashboard in your browser, and make a call. On the first call the suite:
 
-- reads the Dashboard login from your **default browser** (or the one you
-  name);
+- finds the browser you are logged in to the Dashboard with and reads the
+  login there (or reads the browser you name). It checks every browser it
+  reads for a Dashboard cookie by name and date only, without decrypting
+  anything or asking the Keychain. It then tries the ones that have one:
+  your default browser first, then the one the last session came from, then
+  the one used most recently. When none holds a login, the login page opens
+  in your default browser if the suite reads it, else in one it does, and
+  says why;
 - remembers the email of the user it found as the **expected user**. From
   then on a login as anyone else is refused, with a message that names who
   is logged in. To switch users on purpose, run `session action=forget`;
@@ -31,15 +37,29 @@ Dashboard in your browser, and make a call. On the first call the suite:
 What it learns is kept in `identity.json` (0600) beside the suite's memory.
 
 **Browsers** (macOS):
-- Firefox and Safari need no prompt. Safari's cookies sit behind Full Disk
-  Access: the app that runs the suite (your terminal, editor or Claude) needs
-  it, or pick another browser.
-- Chrome, Chromium, Brave, Edge, Arc and Vivaldi encrypt their cookies with a
-  key kept in the Keychain. The first read makes macOS ask you to release
-  "<Browser> Safe Storage". Choose *Always Allow* to be asked only once. The
-  key is held in memory only and never written.
+- Firefox and the browsers built on it (Zen, LibreWolf, Waterfox, Floorp,
+  Mullvad Browser, Developer Edition, Nightly, …) need no prompt. They are
+  found from the app itself: its `application.ini` names its data folder, so
+  no list has to know them.
+- Safari needs no prompt either, but its cookies sit behind Full Disk Access:
+  the app that runs the suite (your terminal, editor or Claude) needs it, or
+  log in with another browser.
+- Chrome, Chromium, Brave, Edge, Arc, Vivaldi, Opera and Opera GX encrypt
+  their cookies with a key kept in the Keychain. The first read makes macOS
+  ask you to release "<Browser> Safe Storage". Choose *Always Allow* to be
+  asked only once. Only the browser being read is asked. The key is held in
+  memory only and never written.
+- Not read: Orion, DuckDuckGo and other WebKit browsers (their web cookies
+  are not where Safari's are), and Chromium browsers whose Keychain entry
+  has not been checked against a source (Comet, Helium, Yandex, Whale, …).
+  When the default browser is one of them, the suite says so by name and
+  uses one it reads.
 
-On Linux only Firefox can be read. Windows is not supported.
+When something cannot be read, the error names the browsers installed here
+that the suite does read.
+
+On Linux only Firefox can be read (including Firefox 147+'s
+`~/.config/mozilla/firefox`, snap and flatpak). Windows is not supported.
 
 **To pin something** (any of these overrides what the first call learns):
 - **Claude Code plugin:** the plugin's settings (Browser, Stripe account,
@@ -265,12 +285,19 @@ reported as unsure.
 an agent met using the five verbs on a live account (handles, route
 spellings, and the rest of the 2026-12-15 review), pinned. No wire.
 
-`python3 -I agent-suite/tests/test_login.py` — 30 for a new user's first
+`python3 -I agent-suite/tests/test_login.py` — 48 for a new user's first
 contact: config layers (plugin settings over the file, an unset setting,
 values never echoed, the learned identity at 0600, state in the plugin's
 data dir), Chromium stores (a synthetic encrypted `Cookies` DB, v23 and v24,
 partitioned and expired cookies skipped, the Keychain asked once, a wrong key
-asked again), the default browser, Safari's Full Disk Access message, the
+asked again, Opera's store at the top of its folder), the default browser
+(named by its app, never a bundle id), browsers built on Firefox found from
+synthetic apps (Thunderbird and an escaping profile path refused), the
+Dashboard probe over synthetic Firefox, Chromium and Safari stores, auto
+(only browsers holding a Dashboard cookie are read, default then last then
+newest, the expected user across browsers, where the login page opens and
+why, Safari without Full Disk Access as default or not, a refused Keychain,
+a name strike does not read), Safari's Full Disk Access message, the
 login wait (opened on the first call, accept, decline, a dismissed question,
 a cancelled call, the timeout, no wait when a login would not help), the
 first login trusted then held to, finding the account without naming any,

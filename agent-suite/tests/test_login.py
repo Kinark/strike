@@ -6,6 +6,7 @@ page: every store here is synthetic and every answer is faked.
 """
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import io
 import json
@@ -13,6 +14,8 @@ import os
 import plistlib
 import sqlite3
 import stat
+import struct
+import subprocess
 import sys
 import tempfile
 import threading
@@ -112,7 +115,7 @@ class TestConfigLayers(TmpCase):
 
     def test_a_bad_setting_is_refused_without_echoing_it(self):
         for var, bad in (("STRIKE_ACCOUNT_ID", "cus_notanaccount"),
-                         ("STRIKE_BROWSER", "netscape"),
+                         ("STRIKE_BROWSER", "net$cape!"),
                          ("STRIKE_EXPECTED_EMAIL", "not-an-email")):
             with _env({var: bad}), self.assertRaises(config_mod.ConfigError) as cm:
                 config_mod.load()
@@ -168,7 +171,7 @@ class TestChromium(TmpCase):
 
     def store(self, profile: str, rows: list, version: int = 24) -> None:
         d = self.tmp / profile
-        d.mkdir(parents=True)
+        d.mkdir(parents=True, exist_ok=True)
         con = sqlite3.connect(d / "Cookies")
         con.execute("create table meta (key text, value text)")
         con.execute("insert into meta values ('version', ?)", (str(version),))
@@ -221,6 +224,15 @@ class TestChromium(TmpCase):
                 _guard.REAL["chromium_cookie_sets"]("chrome", root=self.tmp, password_fn=wrong)
         self.assertEqual(len(self.asked), 2)
 
+    def test_opera_keeps_its_cookies_at_the_top_of_its_folder(self):
+        h = ".stripe.com"
+        self.store("", [(h, "/", "s", "", self.enc(h, "op"),
+                         self.chrome_time(time.time() + 60), 1, "")])
+        sets = _guard.REAL["chromium_cookie_sets"]("opera", root=self.tmp,
+                                                   password_fn=self.password)
+        self.assertEqual(sets, [("Default", [("s", "op")])])
+        self.assertEqual(self.asked, [("Opera Safe Storage", "Opera")])
+
     def test_never_run_says_so(self):
         with self.assertRaises(pf.Unreadable) as cm:
             _guard.REAL["chromium_cookie_sets"]("edge", root=self.tmp / "nope",
@@ -229,30 +241,68 @@ class TestChromium(TmpCase):
         self.assertEqual(self.asked, [])                 # no Keychain question for nothing
 
 
-class TestDefaultBrowser(TmpCase):
-    def run_with(self, handlers):
+def make_app(apps: Path, file: str, bid: str, name: str, schemes=("http", "https"),
+             gecko: str | None = None) -> Path:
+    """A synthetic .app: its Info.plist, and for a Gecko one its application.ini."""
+    app = apps / file
+    (app / "Contents/Resources").mkdir(parents=True)
+    (app / "Contents/Info.plist").write_bytes(plistlib.dumps({
+        "CFBundleIdentifier": bid, "CFBundleName": name,
+        "CFBundleURLTypes": [{"CFBundleURLSchemes": list(schemes)}]}))
+    if gecko is not None:
+        (app / "Contents/Resources/application.ini").write_text(gecko, encoding="utf-8")
+    return app
+
+
+class MacHome(TmpCase):
+    """A synthetic macOS user: home folder and Applications in the test's tmp."""
+
+    def setUp(self):
+        super().setUp()
+        self.apps = self.tmp / "Applications"
+        self.apps.mkdir()
+        for p in (mock.patch.object(pf, "MAC", True), mock.patch.object(pf, "LINUX", False),
+                  mock.patch.object(Path, "home", lambda: self.tmp),
+                  mock.patch.object(pf, "APP_DIRS", (str(self.apps),)),
+                  mock.patch.object(pf, "default_bundle", _guard.REAL["default_bundle"]),
+                  mock.patch.object(pf, "installed", _guard.REAL["installed"])):
+            p.start()
+        self.addCleanup(mock.patch.stopall)
+
+    def set_default(self, handlers):
         prefs = self.tmp / "Library/Preferences/com.apple.LaunchServices"
-        prefs.mkdir(parents=True)
+        prefs.mkdir(parents=True, exist_ok=True)
         if handlers is not None:
             (prefs / "com.apple.launchservices.secure.plist").write_bytes(
                 plistlib.dumps({"LSHandlers": handlers}))
-        with mock.patch.object(pf, "MAC", True), mock.patch.object(pf, "LINUX", False), \
-                mock.patch.object(Path, "home", lambda: self.tmp):
-            return _guard.REAL["default_browser"]()
+        return _guard.REAL["default_browser"]()
 
+
+class TestDefaultBrowser(MacHome):
     def test_reads_the_https_handler(self):
-        got = self.run_with([{"LSHandlerURLScheme": "mailto", "LSHandlerRoleAll": "x"},
-                             {"LSHandlerURLScheme": "https",
-                              "LSHandlerRoleAll": "com.Brave.Browser"}])
-        self.assertEqual(got, ("brave", "com.brave.browser"))
+        got = self.set_default([{"LSHandlerURLScheme": "mailto", "LSHandlerRoleAll": "x"},
+                                {"LSHandlerURLScheme": "https",
+                                 "LSHandlerRoleAll": "com.Brave.Browser"}])
+        self.assertEqual(got, ("brave", "Brave"))
 
-    def test_nothing_set_is_safari_and_unknown_is_none(self):
-        self.assertEqual(self.run_with(None)[0], "safari")
+    def test_nothing_set_is_safari(self):
+        self.assertEqual(self.set_default(None), ("safari", "Safari"))
 
-    def test_an_unknown_browser_is_named(self):
-        self.assertEqual(self.run_with([{"LSHandlerURLScheme": "https",
-                                         "LSHandlerRoleAll": "org.example.web"}]),
-                         (None, "org.example.web"))
+    def test_an_unknown_browser_is_named_by_its_app_never_its_bundle_id(self):
+        https = [{"LSHandlerURLScheme": "https", "LSHandlerRoleAll": "org.example.web"}]
+        self.assertEqual(self.set_default(https), (None, "an app strike does not know"))
+        make_app(self.apps, "Example.app", "org.example.web", "Example Web")
+        self.assertEqual(self.set_default(https), (None, "Example Web"))
+
+    def test_a_browser_built_on_firefox_is_its_own_key(self):
+        make_app(self.apps, "Zen.app", "app.zen-browser.zen", "Zen", gecko="[App]\nName=zen\n")
+        make_app(self.apps, "Firefox Nightly.app", "org.mozilla.nightly", "Firefox Nightly",
+                 gecko="[App]\nName=Firefox\n")
+        self.assertEqual(self.set_default([{"LSHandlerURLScheme": "https",
+                                            "LSHandlerRoleAll": "app.zen-browser.zen"}])[0], "zen")
+        self.assertEqual(self.set_default([{"LSHandlerURLScheme": "https",
+                                            "LSHandlerRoleAll": "org.mozilla.nightly"}]),
+                         ("firefox", "Firefox"))
 
 
 class TestSafari(TmpCase):
@@ -265,7 +315,8 @@ class TestSafari(TmpCase):
         msg = str(cm.exception)
         self.assertIn("Full Disk Access", msg)
         self.assertIn("Claude", msg)
-        self.assertIn("firefox", msg)
+        # the other way out names browsers installed here: the session adds it
+        self.assertNotIn("firefox", msg.lower())
 
 
 
@@ -331,6 +382,7 @@ class Browser:
         f.cookie_sets = cookie_sets
         f.preloaded = preloaded
         f.accounts = lambda cookie: list(self.accounts)
+        f.installed = lambda: [dataclasses.replace(pf._firefox_browser(), has_app=True)]
         return f
 
 
@@ -356,7 +408,7 @@ class TestLoginWait(TmpCase):
                          "browser": "file"}
         m = sess_mod.SessionManager(cfg)
         self.opened: list = []
-        m._open_login = lambda: self.opened.append(1) or True
+        m._open_login = lambda b: self.opened.append(1) or True
         mock.patch.object(sess_mod, "_panel_fetcher", browser.module).start()
         return m
 
@@ -666,6 +718,324 @@ class TestServerAsks(TmpCase):
         self.assertEqual(server_mod._lane("look", {"at": " requirements "}), "wire")
         for name, a in (("find", {}), ("look", {"at": "attention"}), ("keep", {})):
             self.assertEqual(server_mod._lane(name, a), "local")
+
+
+# -- which browser: the family, the Dashboard probe, auto ---------------------------
+
+def gecko_store(profile: Path, rows: list) -> None:
+    """A Firefox cookies.sqlite: rows are (host, path, name, value, expiry, lastAccessed µs)."""
+    profile.mkdir(parents=True)
+    con = sqlite3.connect(profile / "cookies.sqlite")
+    con.execute("create table moz_cookies (host text, path text, name text, value text, "
+                "expiry integer, originAttributes text, lastAccessed integer)")
+    con.executemany("insert into moz_cookies values (?,?,?,?,?,'',?)", rows)
+    con.commit()
+    con.close()
+
+
+def binarycookies(cookies: list) -> bytes:
+    """A one-page Cookies.binarycookies from (domain, path, name, value,
+    expiry, created) with times in unix seconds."""
+    recs = []
+    for dom, path, name, value, expiry, created in cookies:
+        strs, offs = b"", []
+        for s in (dom, name, path, value):
+            offs.append(56 + len(strs))
+            strs += s.encode() + b"\0"
+        recs.append(struct.pack("<4I", 56 + len(strs), 0, 0, 0) + struct.pack("<4I", *offs)
+                    + struct.pack("<2I", 0, 0)
+                    + struct.pack("<2d", expiry - 978307200, created - 978307200) + strs)
+    head = 8 + 4 * len(recs) + 4
+    offsets = [head + sum(len(r) for r in recs[:i]) for i in range(len(recs))]
+    page = (struct.pack("<2I", 0x100, len(recs)) + struct.pack(f"<{len(recs)}I", *offsets)
+            + b"\0" * 4 + b"".join(recs))
+    return b"cook" + struct.pack(">2I", 1, len(page)) + page
+
+
+class TestFamily(MacHome):
+    def test_browsers_built_on_firefox_are_found_from_their_own_app(self):
+        make_app(self.apps, "Zen.app", "app.zen-browser.zen", "Zen",
+                 gecko="[App]\nVendor=Mozilla\nName=zen\n")
+        make_app(self.apps, "Firefox Developer Edition.app",
+                 "org.mozilla.firefoxdeveloperedition", "Firefox Developer Edition",
+                 gecko="[App]\nName=Firefox\n")
+        make_app(self.apps, "Thunderbird.app", "org.mozilla.thunderbird", "Thunderbird",
+                 schemes=("mailto",), gecko="[App]\nName=Thunderbird\n")
+        make_app(self.apps, "Odd.app", "org.example.odd", "Odd",
+                 gecko="[App]\nProfile=../escape\n")
+        keys = [b.key for b in pf.installed()]
+        self.assertEqual(keys, ["firefox", "zen", "safari"])   # Dev Edition is Firefox's store
+        zen = pf.find("ZEN")
+        self.assertIsNotNone(zen)
+        assert zen is not None
+        self.assertEqual(zen.roots, (self.tmp / "Library/Application Support/zen",))
+        self.assertIsNone(pf.find("netscape"))
+        self.assertEqual(getattr(pf.find("Google Chrome"), "key", None), "chrome")
+        self.assertEqual(getattr(pf.find("brave browser"), "key", None), "brave")
+        self.assertEqual(getattr(pf.find("Opera GX"), "key", None), "opera-gx")
+
+    def test_a_chromium_browser_counts_when_its_app_or_folder_is_there(self):
+        make_app(self.apps, "Opera.app", "com.operasoftware.Opera", "Opera")
+        (self.tmp / "Library/Application Support/Vivaldi").mkdir(parents=True)
+        found = pf.installed()
+        self.assertEqual([b.key for b in found], ["vivaldi", "opera", "safari"])
+        # Vivaldi's folder outlived its app: read, but never offered as a way out
+        self.assertEqual([b.has_app for b in found], [False, True, True])
+
+    def test_the_login_page_opens_in_the_default_build_of_a_shared_store(self):
+        make_app(self.apps, "Firefox.app", "org.mozilla.firefox", "Firefox",
+                 gecko="[App]\nName=Firefox\n")
+        dev = make_app(self.apps, "Firefox Developer Edition.app",
+                       "org.mozilla.firefoxdeveloperedition", "Firefox Developer Edition",
+                       gecko="[App]\nName=Firefox\n")
+        self.set_default([{"LSHandlerURLScheme": "https",
+                           "LSHandlerRoleAll": "org.mozilla.firefoxdeveloperedition"}])
+        ran: list = []
+        m = sess_mod.SessionManager(config_mod.normalize({"session": {"dir": str(self.tmp / "s")}}))
+        with mock.patch.object(sess_mod.subprocess, "run",
+                               lambda cmd, **k: ran.append(cmd) or subprocess.CompletedProcess(cmd, 0)):
+            self.assertTrue(_guard.REAL["_open_login"](m, pf.find("firefox")))
+            self.assertTrue(_guard.REAL["_open_login"](m, pf.find("chrome")))   # not installed
+        self.assertEqual(ran[0], ["open", "-a", str(dev), sess_mod.LOGIN_URL])
+        self.assertEqual(ran[1], ["open", "-b", "com.google.chrome", sess_mod.LOGIN_URL])
+
+    def test_linux_reads_firefox_where_firefox_147_keeps_new_profiles(self):
+        with mock.patch.object(pf, "MAC", False), mock.patch.object(pf, "LINUX", True), \
+                _env({"XDG_CONFIG_HOME": str(self.tmp / "xdg")}):
+            roots = pf._firefox_roots()
+        self.assertEqual(roots[0], self.tmp / "xdg/mozilla/firefox")
+        self.assertIn(self.tmp / ".mozilla/firefox", roots)
+
+
+class TestDashboardProbe(MacHome):
+    """Whether a store holds a Dashboard login, from cookie names and dates
+    alone: nothing decrypted, the Keychain never asked (the guard would fail)."""
+
+    def setUp(self):
+        super().setUp()
+        mock.patch.object(pf, "last_dashboard_use", _guard.REAL["last_dashboard_use"]).start()
+        self.now = time.time()
+
+    def test_firefox_family(self):
+        root = self.tmp / "Library/Application Support/Firefox"
+        ff = pf.find("firefox")
+        assert ff is not None
+        gecko_store(root / "Profiles/a.default", [
+            (".stripe.com", "/", "_ga", "x", int(self.now + 999), int(self.now * 1e6))])
+        self.assertIsNone(pf.last_dashboard_use(ff))      # the website's, not the Dashboard's
+        gecko_store(root / "Profiles/b.work", [
+            (pf.HOST, "/", "__Host-session", "x", int((self.now + 999) * 1000),   # ms
+             int((self.now - 60) * 1e6)),
+            (pf.HOST, "/", "old", "x", int(self.now - 999), int(self.now * 1e6))])
+        self.assertAlmostEqual(pf.last_dashboard_use(ff) or 0, self.now - 60, delta=1)
+
+    def test_chromium_family(self):
+        prof = self.tmp / "Library/Application Support/Vivaldi/Default"
+        prof.mkdir(parents=True)
+
+        def ct(unix):
+            return int((unix + 11644473600) * 1e6)
+        con = sqlite3.connect(prof / "Cookies")
+        con.execute("create table cookies (host_key text, path text, name text, value text, "
+                    "encrypted_value blob, expires_utc integer, last_access_utc integer, "
+                    "top_frame_site_key text)")
+        con.executemany("insert into cookies values (?,?,?,?,?,?,?,?)", [
+            (pf.HOST, "/", "__Host-session", "", b"v10x", ct(self.now - 1), ct(self.now - 5), ""),
+            (pf.HOST, "/", "p", "", b"v10x", ct(self.now + 99), ct(self.now),
+             "https://elsewhere.example")])
+        con.commit()
+        con.close()
+        viv = pf.find("vivaldi")
+        assert viv is not None
+        self.assertIsNone(pf.last_dashboard_use(viv))     # expired, and partitioned
+        con = sqlite3.connect(prof / "Cookies")
+        con.execute("insert into cookies values (?,?,?,?,?,?,?,?)",
+                    (pf.HOST, "/", "__Host-auth_token", "", b"v10y", 0, ct(self.now - 30), ""))
+        con.commit()
+        con.close()
+        self.assertAlmostEqual(pf.last_dashboard_use(viv) or 0, self.now - 30, delta=1)
+
+    def test_safari(self):
+        d = self.tmp / pf.SAFARI_COOKIES
+        d.mkdir(parents=True)
+        (d / "Cookies.binarycookies").write_bytes(binarycookies([
+            (pf.HOST, "/", "__Host-session", "s1", self.now + 999, self.now - 100),
+            (".stripe.com", "/", "_ga", "g", self.now + 999, self.now - 10),
+            (pf.HOST, "/", "gone", "x", self.now - 1, self.now - 5)]))
+        safari = pf.find("safari")
+        assert safari is not None
+        self.assertAlmostEqual(pf.last_dashboard_use(safari) or 0, self.now - 100, delta=1)
+        self.assertEqual(_guard.REAL["safari_cookie_sets"](),
+                         [("Safari", [("__Host-session", "s1"), ("_ga", "g")])])
+        with mock.patch.object(Path, "read_bytes", side_effect=PermissionError(1, "denied")):
+            with self.assertRaises(pf.Unreadable):
+                pf.last_dashboard_use(safari)
+
+
+class Shelf:
+    """Browsers for auto: per key (last Dashboard use, who is logged in), where
+    either may be an exception to raise; and the default browser."""
+
+    def __init__(self, default=("safari", "Safari"), **browsers):
+        self.default = default
+        self.browsers = browsers
+        self.no_app: set[str] = set()       # keys whose data folder outlived the app
+        self.read: list[str] = []
+
+    def module(self):
+        f = types.SimpleNamespace(**vars(pf))
+        f.installed = lambda: [dataclasses.replace(b, has_app=k not in self.no_app) for k, b in
+                               ((k, pf.find(k.replace("_", "-"))) for k in self.browsers)
+                               if b is not None]
+        f.default_browser = lambda: self.default
+        # names resolve against the known browsers only: no real scan
+        f.find = lambda s: next((b for b in pf.curated() if pf._canon(s) in pf._names(b)), None)
+
+        def entry(b):
+            return self.browsers[b.key.replace("-", "_")]
+
+        def last(b):
+            v = entry(b)[0]
+            if isinstance(v, Exception):
+                raise v
+            return v
+
+        def cookie_sets(b):
+            self.read.append(b.key)
+            v = entry(b)[1]
+            if isinstance(v, Exception):
+                raise v
+            return [] if v is None else [("Default", [("k", v)])]
+
+        def preloaded(cookie, account=None):
+            who = cookie.split("=", 1)[1]
+            return {"user": {"email": who, "id": "usr_x"} if who else {},
+                    "session_api_key": "uk_test_x", "csrf_token": "c"}
+        f.last_dashboard_use = last
+        f.cookie_sets = cookie_sets
+        f.preloaded = preloaded
+        return f
+
+
+NEVER = AssertionError("this browser must not be read")
+
+
+class TestAuto(TmpCase):
+    def setUp(self):
+        super().setUp()
+        for p in (mock.patch.object(pf, "MAC", True), mock.patch.object(pf, "LINUX", False),
+                  mock.patch.object(config_mod, "learn", lambda name, **v: self.tmp / "id.json"),
+                  mock.patch.object(sess_mod, "WALL_POLL_S", 0.05)):
+            p.start()
+        self.addCleanup(mock.patch.stopall)
+
+    def mgr(self, shelf: Shelf, email: str | None = "a@example.com",
+            browser: str = "auto") -> sess_mod.SessionManager:
+        raw: dict = {"account_id": ACCT, "login_wall_timeout_s": 1,
+                     "session": {"browser": browser, "name": "t", "dir": str(self.tmp / "s")}}
+        if email:
+            raw["expected_email"] = email
+        cfg = config_mod.normalize(raw)
+        cfg["source"] = None
+        m = sess_mod.SessionManager(cfg)
+        self.opened: list = []
+        m._open_login = lambda b: self.opened.append(b.key) or True
+        mock.patch.object(sess_mod, "_panel_fetcher", shelf.module).start()
+        return m
+
+    def test_only_browsers_holding_a_dashboard_cookie_are_read_newest_first(self):
+        shelf = Shelf(firefox=(100.0, "a@example.com"), vivaldi=(200.0, ""),
+                      chrome=(None, NEVER), safari=(None, NEVER))
+        s = self.mgr(shelf).fetch(save=False)
+        self.assertEqual((s.email, s.browser), ("a@example.com", "firefox"))
+        self.assertEqual(shelf.read, ["vivaldi", "firefox"])   # Chrome's Keychain never asked
+
+    def test_the_default_browser_then_the_last_sessions_browser_go_first(self):
+        shelf = Shelf(default=("firefox", "Firefox"), firefox=(100.0, "a@example.com"),
+                      vivaldi=(200.0, "a@example.com"), opera=(300.0, "a@example.com"))
+        m = self.mgr(shelf)
+        self.assertEqual(m.fetch(save=False).browser, "firefox")
+        shelf.default = ("safari", "Safari")
+        m._last = "vivaldi"
+        self.assertEqual(m.fetch(save=False).browser, "vivaldi")
+        self.assertEqual(shelf.read, ["firefox", "vivaldi"])
+
+    def test_the_expected_user_wins_across_browsers(self):
+        shelf = Shelf(vivaldi=(200.0, "b@example.com"), firefox=(100.0, "a@example.com"))
+        self.assertEqual(self.mgr(shelf).fetch(save=False).browser, "firefox")
+        shelf = Shelf(vivaldi=(200.0, "b@example.com"), firefox=(100.0, "c@example.com"))
+        with self.assertRaises(sess_mod.WrongUser) as cm:
+            self.mgr(shelf).fetch(save=False)
+        self.assertIn("Vivaldi and Firefox are logged in", str(cm.exception))
+
+    def test_nobody_logged_in_opens_the_default_when_strike_reads_it(self):
+        shelf = Shelf(default=("chrome", "Google Chrome"), chrome=(None, NEVER),
+                      firefox=(None, NEVER))
+        with self.assertRaises(sess_mod.LoginNeeded) as cm:
+            self.mgr(shelf).fetch(save=False)
+        self.assertEqual((cm.exception.target.key, cm.exception.note), ("chrome", ""))
+        self.assertIn("Google Chrome and Firefox", str(cm.exception))
+        shelf.default = (None, "Orion")
+        with self.assertRaises(sess_mod.LoginNeeded) as cm:
+            self.mgr(shelf).fetch(save=False)
+        self.assertEqual(cm.exception.target.key, "firefox")    # nothing to ask comes first
+
+    def test_an_unknown_default_opens_one_strike_reads_and_says_why(self):
+        shelf = Shelf(default=(None, "Orion"), arc=(None, NEVER), chrome=(None, NEVER),
+                      firefox=(None, NEVER))
+        shelf.no_app = {"firefox"}              # a leftover folder is not where it opens
+        m = self.mgr(shelf)
+        ui = m.ui = UI()
+        with self.assertRaises(sess_mod.SessionError):
+            m.current(wall=True)
+        self.assertEqual(self.opened, ["arc"])
+        self.assertIn("the login page is open in Arc", ui.notes[0])
+        self.assertIn("your default browser, Orion, is not one strike reads", ui.notes[0])
+        self.assertNotIn("com.", " ".join(ui.notes))
+
+    def test_safari_closed_to_strike_matters_only_as_the_default(self):
+        closed = pf.Unreadable("macOS keeps Safari's cookies behind Full Disk Access")
+        shelf = Shelf(firefox=(None, NEVER), safari=(closed, NEVER))
+        with self.assertRaises(sess_mod.BrowserUnreadable) as cm:
+            self.mgr(shelf).fetch(save=False)
+        msg = str(cm.exception)
+        self.assertIn("Full Disk Access", msg)
+        self.assertIn("Or log in to the Stripe Dashboard in Firefox", msg)
+        shelf.default = ("firefox", "Firefox")
+        with self.assertRaises(sess_mod.LoginNeeded) as cm2:
+            self.mgr(shelf).fetch(save=False)
+        self.assertEqual(cm2.exception.target.key, "firefox")
+
+    def test_a_refused_keychain_is_reported_with_the_way_out(self):
+        refused = pf.Unreadable("macOS did not release 'Vivaldi Safe Storage' from the Keychain")
+        shelf = Shelf(vivaldi=(200.0, refused), firefox=(100.0, ""))
+        with self.assertRaises(sess_mod.BrowserUnreadable) as cm:
+            self.mgr(shelf).fetch(save=False)
+        self.assertIn("did not release", str(cm.exception))
+        self.assertIn("Firefox", str(cm.exception))
+        shelf = Shelf(vivaldi=(200.0, refused), firefox=(100.0, "a@example.com"))
+        self.assertEqual(self.mgr(shelf).fetch(save=False).browser, "firefox")
+
+    def test_a_name_strike_does_not_read_lists_what_it_does(self):
+        shelf = Shelf(firefox=(None, NEVER), vivaldi=(None, NEVER), edge=(None, NEVER))
+        shelf.no_app = {"edge"}                 # only its data folder is left
+        with self.assertRaises(sess_mod.BrowserUnreadable) as cm:
+            self.mgr(shelf, browser="netscape").fetch(save=False)
+        msg = str(cm.exception)
+        self.assertIn("'netscape'", msg)
+        self.assertIn("Firefox and Vivaldi", msg)
+        self.assertIn("set browser to firefox or vivaldi", msg)
+        self.assertNotIn("Edge", msg)
+
+    def test_status_says_where_the_session_came_from(self):
+        shelf = Shelf(vivaldi=(200.0, "a@example.com"))
+        m = self.mgr(shelf)
+        self.assertIn("found at the first call", m.status()["browser"])
+        m.fetch()
+        self.assertEqual(m.status()["browser"], "auto — the session came from Vivaldi")
+        again = self.mgr(shelf)          # a new process: the saved session says so
+        self.assertEqual(again.status()["browser"], "auto — the session came from Vivaldi")
+        self.assertEqual(again.current().browser, "vivaldi")
 
 
 if __name__ == "__main__":

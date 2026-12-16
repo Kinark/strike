@@ -12,7 +12,7 @@
     "browser": {
       "type": "string",
       "title": "Browser",
-      "description": "Where you are logged in to the Stripe Dashboard: auto (your default browser), firefox, safari, chrome, chromium, brave, edge, arc or vivaldi. Leave empty for auto.",
+      "description": "Where you are logged in to the Stripe Dashboard: auto (finds the browser you are logged in with, your default browser first), or a browser's name: firefox, safari, chrome, chromium, brave, edge, arc, vivaldi, opera, opera-gx, or one built on Firefox (zen, librewolf, …). Leave empty for auto.",
       "required": false
     },
     "account_id": {

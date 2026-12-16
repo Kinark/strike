@@ -705,7 +705,7 @@ class TestConfig(unittest.TestCase):
         self.assertIs(cfg["allow_writes"], False)          # only a real true opens writes
         self.assertTrue(cfg["session"]["dir"].startswith(f"/tmp/strike-{os.getuid()}/"))
         for bad in (dict(base, account_id="not-an-account"),
-                    dict(base, session={"browser": "netscape"}),
+                    dict(base, session={"browser": "not a browser!"}),
                     dict(base, accounts=["also-not-one"])):
             with self.assertRaises(config_mod.ConfigError) as cm:
                 config_mod.normalize(bad)
