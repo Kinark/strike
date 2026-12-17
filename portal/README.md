@@ -36,6 +36,12 @@ query over 5,219 routes; the biggest product area (555 rows then, 554 since the 
 schema fix) renders complete in 40–57 ms with zero long tasks (Chrome, `file://`, the
 2026-12-12 sweep and the 2026-12-15 review).
 
+**Hosted** on GitHub Pages: `.github/workflows/pages.yml` publishes `public/` as committed
+whenever it changes on `main` (nothing is built in CI, the build needs the foundation).
+The custom domain and HTTPS live in the repo's Pages settings, not a `CNAME` file a build
+would erase; its DNS record is a DNS-only `CNAME` to `kinark.github.io` on Cloudflare
+(proxying it would stop GitHub from renewing the certificate).
+
 ## Architecture
 
 **Classic scripts, not ES modules** — `file://` support is a decision of record and modules
