@@ -20,6 +20,7 @@ export default [
         requestAnimationFrame: 'readonly', matchMedia: 'readonly', CSS: 'readonly',
         URL: 'readonly', FormData: 'readonly', DOMException: 'readonly',
         Element: 'readonly', HTMLElement: 'readonly', HTMLTextAreaElement: 'readonly',
+        ResizeObserver: 'readonly',
         Blob: 'readonly',
       },
     },

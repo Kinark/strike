@@ -77,7 +77,7 @@ no big number on a tile. A step already done shows a tick.
 |---|---|---|
 | Stripe's requests | How many things Stripe is waiting for from you, naming the first two, and how many are past Stripe's date. | Your information, at what Stripe requested. |
 | Your information | How many things are missing, or written differently in different places. When there are none, the step is ticked: "Nothing is missing or mismatched". | Your information, at what does not match. |
-| Message to Stripe | That a message to Stripe support is ready to copy, what it asks (what is still required, who decides and by when, why your money is held), and to send it in one of your N open support cases, not all of them. While the steps above are not done: "Do the earlier steps first". | Support cases. |
+| Message to Stripe | Two sentences: "One message, ready to send, in one case", naming the case (its title cut at a word to 40 characters), and what becomes of the others: "Leave your other N open cases as they are, and open no new one". If Stripe asked you something in one of the others, it says to answer that there and write nothing else. While the steps above are not done: "Do the earlier steps first". Its link reads "Review and send". What the message asks is in the message, on the page it opens. | Support cases. |
 | Formal complaint | That support has no deadline and a formal complaint does (15 business days in most countries), and that the letter is ready. Shown when the account is restricted and support is going in circles, asks only to "contact support", or has been stuck for weeks. | Formal complaint. |
 
 Under the tiles, **Meanwhile** (not a step: it runs alongside them): when payments are
@@ -165,8 +165,29 @@ Shown as your turn, No answer, Only “reviewing”, Closed then reopened, Escal
 Passed around) and its
 waiting strip. A tile opens the case on its own page (`#/cases/<id>`), which has:
 
-- what Stripe shows the case as, beside who is really waiting on whom, and what each
-  stamp means;
+- **what to do in this case, as one tile** across the page, under a line with when
+  it was opened, by whom and how. Its title is the instruction and its sentence is
+  who wrote last:
+  - "Write in this one" on the case your one message goes in, with what becomes of
+    your other open cases;
+  - "Leave this one as it is" on any other open case. The tile is the link to the
+    case to write in, named on one line (a long title is cut where the tile ends)
+    with the day it was opened;
+  - "Answer it here" when Stripe asked you something in this one;
+  - "Closed" or "Closed unanswered" on a closed case;
+- **what the record shows**, as a few flat facts under the tile: no boxes, nothing to
+  press, a rule over each and an amber dot on the ones that are a problem. A fact's
+  title stands alone, and none repeats the tile:
+  - "Shown as waiting on you", only when Stripe's label says so and nothing in the
+    case waits on you;
+  - the replies counted in the title ("4 of 5 replies only say “reviewing”", "All 3
+    replies only say “reviewing”", "No reply from Stripe"), with how many times you
+    wrote;
+  - one for each other thing the record shows: Escalated; Closed, then reopened;
+    Passed around.
+
+  As many facts to a row as fit. On a phone they are one row you swipe sideways,
+  with the next one showing at the edge;
 - **the waiting strip** with its dates: your messages on top; under them Stripe's
   replies, filled when it answered or asked you something, hollow when it only said it
   is reviewing, a red cross where it closed the case. The shaded end is how long your
@@ -176,7 +197,7 @@ waiting strip. A tile opens the case on its own page (`#/cases/<id>`), which has
   stamp (the second is a hollow, dashed bubble, as on the strip); a close or a reopen
   is a dated line across;
 - under the thread, a reply box: the one message, if this is the case to write in;
-  an empty box otherwise (with a line naming the case your one message goes in). A
+  an empty box otherwise (the tile at the top names the case your one message goes in). A
   closed case says so. **Send in this case** sends it once. Stripe keeps a message
   as one block of text, so each paragraph break is sent as ` ¶ `. Stripe's copy of
   the case shows a new reply late: until it does, the message sits in the thread
@@ -355,8 +376,8 @@ standing.py, signals.py, remedies.py, health.py, forms.py, requirements.py, vaul
 ## Tests
 
 ```sh
-pnpm --filter @strike/panel check        # 46 frontend tests, 28 server tests, lint, typecheck
-pnpm --filter @strike/agent-suite test   # the engine: 449 tests, 60 of them the plain layer
+pnpm --filter @strike/panel check        # 50 frontend tests, 28 server tests, lint, typecheck
+pnpm --filter @strike/agent-suite test   # the engine: 450 tests, 61 of them the plain layer
 pnpm --filter @strike/panel build        # every module parses, imports resolve, assets exist
 ```
 

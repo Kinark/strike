@@ -1,13 +1,14 @@
 // cases.js — writing to Stripe support: the one message to send, in the one
 // case to keep, then every case as a tile. A case opens on its own page
-// (#/cases/<id>): who is waiting on whom, the waiting strip with dates, the
-// messages as a chat, then the box that sends a reply in that case.
+// (#/cases/<id>): one tile that says what to do in it, a few flat facts from
+// its record, the waiting strip with dates, the messages as a chat, then the
+// box that sends a reply.
 
 import { h, mount } from '../dom.js';
 import { ApiError, isAbort, post } from '../api.js';
 import { loadSituation, refresh, store } from '../store.js';
 import { isoDate, plural } from '../lib/format.js';
-import { caseLine, whoseMove, FLAGS, EVENT_WORDS, CHAT_TAG, stoppedSays } from '../lib/plain.js';
+import { caseVerdict, caseFacts, FLAGS, EVENT_WORDS, CHAT_TAG, stoppedSays } from '../lib/plain.js';
 import { watchedSend } from '../ui/sending.js';
 import { caseHash } from '../lib/routes.js';
 import { stamp, note, waiting, empty, section, button, pageHead } from '../ui/parts.js';
@@ -27,10 +28,13 @@ const caseLink = (c) => h('a', { href: caseHash(c.id) }, named(c));
 /** How long a case has run, in a few words. @param {Case} c */
 const age = (c) => `Opened ${isoDate(c.created)} · ${c.open ? `${plural(c.days, 'day')} open` : `closed after ${plural(c.days, 'day')}`}`;
 
+/** The same on the case's own page, with who opened it and how. @param {Case} c */
+const opened = (c) => `Opened ${isoDate(c.created)}${c.by ? ` by ${c.by}` : ''}${VIA[c.channel] ? `, ${VIA[c.channel]}` : ''} · ${c.open ? `${plural(c.days, 'day')} open` : `closed after ${plural(c.days, 'day')}`}`;
+
 /** How a paragraph break is sent (the engine's `cases.PARAGRAPH`): Stripe keeps a message as one block. */
 const PARAGRAPH = ' ¶ ';
 const HELP = 'https://support.stripe.com/questions/view-your-support-cases-from-the-dashboard';
-const VIA = /** @type {Record<string, string>} */ ({ chat: 'Started in a chat', email: 'Started by email' });
+const VIA = /** @type {Record<string, string>} */ ({ chat: 'in a chat', email: 'by email' });
 
 /** The case a reply was just sent in: its page says so once, where focus lands. */
 let justSent = '';
@@ -122,23 +126,27 @@ function caseTile(c, keep) {
   }));
 }
 
-/** One case on its own page: who is waiting on whom, what each stamp means, the
- *  strip with its dates, every message, then what to send there.
+/** One case on its own page: what to do in it as one tile, what its record
+ *  shows as a few flat facts, the strip with its dates, every message, then
+ *  what to send there.
  *  @param {Case} c @param {Situation} sit */
 function casePage(c, sit) {
   const o = sit.cases.overall;
-  const flags = c.flags.map((f) => FLAGS[f]).filter(Boolean);
   const keep = c.id === o.keep;
   const kept = keep ? undefined : sit.cases.cases.find((x) => x.id === o.keep);
+  const v = caseVerdict(c, { keep, others: Math.max(0, o.open - (c.open ? 1 : 0)) });
+  const facts = caseFacts(c);
   return h('div', { class: 'case' },
     h('div', { class: 'case__about' },
-      keep && o.open > 1 ? h('p', { class: 'tile__stamps' }, stamp('Write in this one', 'carbon', true)) : null,
-      c.open ? h('p', { class: 'case__says' }, 'Stripe shows it as ', h('strong', null, c.says), '. ',
-        h('span', { class: 'case__truth' }, whoseMove(c))) : h('p', { class: 'case__says' }, whoseMove(c)),
-      h('p', { class: 'case__line' }, caseLine(c), ' ',
-        [VIA[c.channel] ?? '', c.by ? `by ${c.by}` : ''].filter(Boolean).join(' ') + (VIA[c.channel] || c.by ? '.' : '')),
-      flags.length ? h('ul', { class: 'case__flags' }, flags.map((f) => h('li', null, stamp(f.stamp, f.tone), ' ', f.words))) : null,
-      c.open && kept ? h('p', { class: 'case__line' }, 'Your one message goes in ', caseLink(kept), ', not here.') : null,
+      // the tile that sends you to another case is the link to it, named on one line
+      tile({
+        title: v.title, caption: v.caption, tone: v.tone, cls: 'tile--verdict',
+        ...(v.elsewhere && kept ? { href: caseHash(kept.id), go: [h('span', { class: 'tile__name' }, `“${kept.subject}”`), h('span', { class: 'tile__when' }, `, opened ${isoDate(kept.created)}`)] } : {}),
+      }),
+      facts.length ? h('ul', { class: 'shows', 'aria-label': 'What the record of this case shows' }, facts.map((f) =>
+        h('li', { class: 'show' },
+          h('span', { class: 'show__title' }, f.tone ? h('span', { class: `tile__dot tile__dot--${f.tone}`, 'aria-hidden': 'true' }) : null, f.title),
+          h('span', { class: 'show__caption' }, f.caption)))) : null,
       c.read ? h('div', { class: 'case__strip' }, waitStrip(c), waitLegend()) : null),
     c.read && c.ledger.length ? section('Messages', chat(c.ledger), { count: c.ledger.length, id: 'messages' }) : null,
     !c.read ? null
@@ -176,6 +184,15 @@ export function render(ctx) {
   const head = h('div');
   const body = h('div');
   mount(ctx.page, head, body);
+  // a phone swipes a case's facts as one row: a row that scrolls takes the keyboard too
+  const rows = new ResizeObserver((es) => {
+    for (const e of es) {
+      const row = /** @type {HTMLElement} */ (e.target);
+      if (row.scrollWidth > row.clientWidth) row.tabIndex = 0;
+      else row.removeAttribute('tabindex');
+    }
+  });
+  ctx.signal.addEventListener('abort', () => rows.disconnect());
 
   async function load() {
     const signal = ctx.load();
@@ -207,8 +224,11 @@ export function render(ctx) {
       }
       ctx.crumbs([{ text: 'Support cases', href: '#/cases' }, { text: c.subject }]);
       ctx.title(c.subject);
-      mount(head, pageHead({ title: c.subject, lede: age(c) }));
+      mount(head, pageHead({ title: c.subject, lede: opened(c) }));
+      rows.disconnect();
       mount(body, casePage(c, sit));
+      const row = body.querySelector('.shows');
+      if (row) rows.observe(row);
       landAfterSend();
       return;
     }

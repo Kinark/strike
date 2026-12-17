@@ -179,6 +179,45 @@ overflow on any of them.
   Measured on the fake data in Chrome, light and dark: chat at 1440 and 390 px, no
   overflow, no console errors.
 
+- **A case in short: one tile that says what to do, flat facts under it; step
+  "Message to Stripe" says what becomes of the other cases** (later still, after the
+  page could send). Igor: "replace the cases pages summary per tiles", and of the
+  step: "what about the other cases? it doesn't say anything". Then, on an audit of
+  the first cut against his own account: "fix it all, you're right".
+  - A case's page opened on two paragraphs and a list of stamps with a sentence each
+    (128 words on the fullest case). The first cut made one tile per fact. On a real
+    case it failed six ways: three tiles stated one fact ("asked you for nothing"
+    twice, word for word); the red dot sat on a tile that needed nothing while the
+    instruction had none; a long case title took three lines and stretched the row;
+    facts looked as pressable as the Overview's tiles; five tiles in three columns
+    left a hole; "Only “reviewing”" meant little as a title.
+  - What it is now: one verdict tile across the page (`caseVerdict` in
+    `lib/plain.js`): the title is the instruction, the caption is who wrote last and
+    where the message goes, and on a case to leave alone the tile links to the case
+    to write in, named on one line. Under it, flat facts (`caseFacts`): no box, a
+    title that stands alone with the count in it, an amber dot on a problem. Stripe's
+    label is a fact only when it says "waiting on you" and nothing was asked. No fact
+    repeats a sentence of the verdict; a test holds that. Red is gone from this page.
+  - On a phone the facts are one row to swipe; stacked they were a screen of their own.
+  - The step's caption named no case and said only "one of your N open support
+    cases, not in all of them". It is now two sentences: "One message, ready to
+    send, in one case: “…”. Leave your other N open cases as they are, and open no
+    new one." When Stripe asked something in one of the others, it says to answer
+    that there and write nothing else. A case title is cut at a word to 40
+    characters inside the sentence. What the message asks left the tile: it is in
+    the message. The link reads "Review and send".
+  - The demo's cases had one-word titles, which is why the long-title failures were
+    not seen before Igor's screenshot. The demo's case to keep now has an 80-character
+    title.
+  Measured on the fake data in Chrome, fullest case: the summary went from 411 px
+  to 321 px at 1440 px (first message at 528 px, was 617) and from 651 px to 433 px
+  at 390 px (first message at 653 px, was 849); 88 words, was 128. The step tile:
+  32 words while earlier steps are open, 198 px tall at 1440 px (the first cut was
+  58 words, 254 px). No sideways overflow of the page at 390, 768 and 1440 px,
+  light and dark, no console errors. Tests: 450 engine (1 new), 50 page (4 new),
+  sixteen mutations caught. Not verified: Safari and Firefox, touch on a real
+  phone, a screen reader on the swipe row, the live account.
+
 Checked: `pnpm --filter @strike/panel check` (45 page tests, 25 server tests, eslint,
 tsc), `pnpm --filter @strike/panel build`, the suite's `pnpm test` (every file;
 `tests/test_situation.py` 46), Chrome through agent-browser: no console errors on any

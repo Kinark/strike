@@ -101,6 +101,10 @@ a.tile:hover .tile__go { text-decoration: underline; }
   font-weight: 600;
   line-height: 1;
 }
+/* a tone is a dot before the title; the title's words say what it means */
+.tile__dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--graphite); }
+.tile__dot--warn { background: var(--amber); }
+.tile__dot--carbon { background: var(--carbon); }
 .tile__title { min-width: 0; font-size: 15px; font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
 .tile__caption { color: var(--pencil); font-size: var(--t-sm); line-height: 1.45; }
 .tile__go { align-self: end; margin-top: var(--s1); color: var(--carbon); font-size: var(--t-sm); font-weight: 500; }
@@ -350,14 +354,40 @@ a.tile:hover .tile__go { text-decoration: underline; }
 .case__unread { color: var(--graphite); font-size: var(--t-sm); }
 .case { display: grid; gap: var(--s6); }
 .case > .sec { margin-top: 0; }
-.case__about { display: grid; justify-items: start; gap: var(--s2); }
+/* a case in short: one tile that says what to do, flat facts under it, then the strip */
+.case__about { display: grid; gap: var(--s4); }
+.tile--verdict { grid-template-rows: none; gap: var(--s1); min-height: 0; padding: var(--s3) var(--s4); }
+.tile--verdict .tile__caption { font-size: 15px; }
+/* the case it sends you to: its name on one line, cut where the tile ends */
+.tile--verdict .tile__go { display: flex; align-self: start; max-width: 100%; min-width: 0; margin-top: 0; }
+.tile__name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tile__when, .tile__go > [aria-hidden] { flex: none; white-space: pre; }
+/* facts are not tiles: no box, nothing to press. A rule over each, as many to a row as fit */
+.shows { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); gap: var(--s3) var(--s5); }
+.show { display: grid; align-content: start; gap: 2px; min-width: 0; padding-top: var(--s2); border-top: 1px solid var(--rule-strong); }
+.show__title { display: flex; align-items: baseline; gap: var(--s2); font-size: var(--t-sm); font-weight: 600; line-height: 1.35; }
+.show__title > .tile__dot { align-self: center; }
+.show__caption { color: var(--pencil); font-size: var(--t-sm); line-height: 1.45; }
+/* one column would be a screen of facts before the first message: a phone gets
+   them as one row to swipe, bled to the screen's edges, the next one showing */
+@container page (max-width: 519px) {
+  .shows {
+    grid-template-columns: none;
+    grid-auto-flow: column;
+    grid-auto-columns: 72%;
+    margin-inline: calc(-1 * var(--s4));
+    padding: 0 var(--s4) var(--s2);
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scroll-snap-type: x proximity;
+    scroll-padding-inline: var(--s4);
+  }
+  .show { scroll-snap-align: start; }
+  /* a single fact has nothing to swipe to */
+  .shows:has(> :only-child) { grid-auto-columns: 100%; }
+}
 .case .draft, .case .send__where { max-width: 860px; }
-.case__says { max-width: var(--measure); }
-.case__truth { font-weight: 600; }
-.case__line { max-width: var(--measure); color: var(--pencil); font-size: 15px; }
-/* each stamp beside what it means */
-.case__flags { display: grid; gap: var(--s1); max-width: var(--measure); color: var(--pencil); font-size: 15px; }
-.case__strip { display: grid; gap: var(--s2); margin-top: var(--s3); }
+.case__strip { display: grid; gap: var(--s2); }
 
 /* the waiting strip: you on top, Stripe under, time left to right */
 .wait { display: grid; gap: var(--s1); max-width: 760px; margin: var(--s1) 0; }

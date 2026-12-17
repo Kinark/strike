@@ -155,6 +155,24 @@ reading rather than scanning.
   that explains the tile to someone who has read nothing else, and a carbon
   13 px link that names where it goes ("Answer them →"). Two columns from 520 px of
   content; the steps in one row from 960 px, cases in three. No big figure: a number lives in the caption's sentence.
+  A tile with a tone carries an 8 px dot before its title (amber, carbon); the title's
+  words say what it means, the dot never does it alone. Carbon is "this needs you";
+  amber is "the record shows a problem". Red is not used on a case's page: it reads
+  as "act on this" next to a tile that says there is nothing to do.
+- **Verdict tile** (`.tile--verdict`, the top of a case's page): one tile across the
+  page, 12 px by 16 px padding. The title is the instruction ("Leave this one as it
+  is"); the caption, 15 px, is who wrote last and where the message goes. When it
+  sends you to another case the whole tile is the link and its last line is that
+  case's name on one line, cut with an ellipsis where the tile ends, then the day
+  it was opened.
+- **Facts** (`.shows`, under the verdict): not tiles. No box and nothing to press: a
+  1 px rule-strong line over each, a 13 px/600 title that stands alone (a count goes
+  in the title: "4 of 5 replies only say “reviewing”"), a pencil 13 px caption. As
+  many to a row as fit at 14 rem or more, so a short list leaves no empty box. No
+  fact repeats a sentence of the verdict. Below 520 px they are one row that scrolls
+  sideways: each 72% of the content width so the next one shows, bled to the
+  screen's edges, snapping to a fact's start (`proximity`). The row takes keyboard
+  focus only while it scrolls.
 - **Case tile**: the subject in serif 17 px, its age, its stamps, and the waiting
   strip at the foot, hidden from screen readers (the case's page says it in words)
   and, below 520 px, from sight: a phone shows the strip on the case's page.

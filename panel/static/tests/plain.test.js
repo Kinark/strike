@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  tickLeft, caseLine, whoseMove, stripWords, spellings, editArgs, editChanged, editWhat, twinOf,
+  tickLeft, caseLine, whoseMove, caseVerdict, caseFacts, stripWords, spellings, editArgs, editChanged, editWhat, twinOf,
   fileName, FLAGS, EVENT_WORDS, slowSays, stoppedSays,
 } from '../js/lib/plain.js';
 
@@ -30,6 +30,7 @@ test('what happened in a case is said from its counts', () => {
   assert.equal(caseLine(aCase({ holds: 3 })), 'You wrote 4 times. Stripe replied 3 times, every time only to say it is reviewing.');
   assert.equal(caseLine(aCase({ stripe: 0, holds: 0 })), 'You wrote 4 times. Stripe has not replied.');
   assert.equal(caseLine(aCase({ you: 1, stripe: 1, holds: 0 })), 'You wrote 1 time. Stripe replied 1 time.');
+  assert.equal(caseLine(aCase({ you: 1, stripe: 1, holds: 1 })), 'You wrote 1 time. Stripe replied 1 time, only to say it is reviewing.');
   assert.match(caseLine(aCase({ read: false })), /not been read/);
 });
 
@@ -40,6 +41,70 @@ test('whose move it is comes from the record, not from the status', () => {
   assert.match(whoseMove(aCase({ open: false })), /your last message unanswered/);
   assert.match(whoseMove(aCase({ open: false, lastFrom: 'stripe' })), /after Stripe’s last reply/);
   assert.equal(whoseMove(aCase({ read: false })), '');
+});
+
+test('a case’s verdict is the instruction, then who wrote last', () => {
+  const other = { keep: false, others: 2 };
+  // nothing asked: leave it, and the tile goes on to name the case to write in
+  assert.deepEqual(caseVerdict(aCase({ unanswered: 0, lastFrom: 'stripe' }), other), {
+    title: 'Leave this one as it is', tone: '', elsewhere: true,
+    caption: 'Stripe wrote last and asked you for nothing. Your one message goes in another case:',
+  });
+  assert.equal(caseVerdict(aCase(), other).caption, `${whoseMove(aCase())} Your one message goes in another case:`);
+  // a question Stripe asked in another case is answered there
+  const asked = caseVerdict(aCase({ pendingAsk: true, unanswered: 0 }), other);
+  assert.deepEqual([asked.title, asked.tone, asked.elsewhere], ['Answer it here', 'carbon', true]);
+  assert.match(asked.caption, /^Stripe asked you something here .* Answer that here\. Your one message goes in another case:$/);
+  // the case to write in says so, and what becomes of the others
+  const keep = caseVerdict(aCase({ unanswered: 0, lastFrom: 'stripe' }), { keep: true, others: 2 });
+  assert.deepEqual([keep.title, keep.tone, keep.elsewhere], ['Write in this one', 'carbon', false]);
+  assert.match(keep.caption, /asked you for nothing\. Your one message goes here; your other 2 open cases can stay as they are\.$/);
+  assert.match(caseVerdict(aCase(), { keep: true, others: 1 }).caption, /your other 1 open case can stay as it is\.$/);
+  assert.match(caseVerdict(aCase(), { keep: true, others: 0 }).caption, /Your message goes here\.$/);
+  assert.doesNotMatch(caseVerdict(aCase(), { keep: true, others: 0 }).caption, /other/);
+});
+
+test('a closed or unread case has a verdict and nowhere else to send you', () => {
+  const o = { keep: false, others: 3 };
+  assert.deepEqual(caseVerdict(aCase({ open: false }), o), { title: 'Closed unanswered', caption: 'Your last message got no answer before it was closed.', tone: 'warn', elsewhere: false });
+  assert.deepEqual(caseVerdict(aCase({ open: false, lastFrom: 'stripe' }), o), { title: 'Closed', caption: 'Stripe’s reply was the last message in it.', tone: '', elsewhere: false });
+  assert.deepEqual(caseVerdict(aCase({ read: false }), o), { title: 'Not read yet', caption: 'Its messages have not been read.', tone: '', elsewhere: false });
+  assert.deepEqual(caseFacts(aCase({ read: false })), []);
+});
+
+test('the facts of a case stand alone and never repeat its verdict', () => {
+  const c = aCase({ you: 7, stripe: 5, holds: 4, flags: ['waiting_on_you_unasked', 'unanswered', 'holding', 'escalated', 'many_hands'] });
+  const t = caseFacts(c);
+  assert.deepEqual(t.map((x) => x.key), ['label', 'messages', 'escalated', 'many_hands']);
+  assert.deepEqual(t.map((x) => x.title), ['Shown as waiting on you', '4 of 5 replies only say “reviewing”', 'Escalated', 'Passed around']);
+  assert.deepEqual(t.map((x) => x.tone), ['warn', 'warn', 'warn', '']);
+  assert.equal(t[1].caption, 'You wrote 7 times.');
+  // no sentence of a fact is a sentence of the verdict, whichever case this is
+  for (const o of [{ keep: true, others: 2 }, { keep: false, others: 2 }]) {
+    for (const q of [c, aCase({ ...c, unanswered: 0, lastFrom: 'stripe' })]) {
+      const said = caseVerdict(q, o).caption;
+      for (const x of caseFacts(q)) {
+        for (const sentence of x.caption.split('. ')) assert.ok(!said.includes(sentence.replace(/\.$/, '')), `${x.key}: ${sentence}`);
+        assert.ok(x.title.length <= 40 && /\.$/.test(x.caption), x.key);
+      }
+    }
+  }
+});
+
+test('the replies are counted in the title; a label is a fact only when nothing was asked', () => {
+  const title = (/** @type {Partial<import('../js/types.js').Case>} */ o) => caseFacts(aCase(o)).find((x) => x.key === 'messages')?.title;
+  assert.equal(title({ stripe: 5, holds: 5 }), 'All 5 replies only say “reviewing”');
+  assert.equal(title({ stripe: 1, holds: 1 }), 'The one reply only says “reviewing”');
+  assert.equal(title({ stripe: 3, holds: 1 }), '1 of 3 replies only says “reviewing”');
+  assert.equal(title({ stripe: 0, holds: 0 }), 'No reply from Stripe');
+  assert.deepEqual(caseFacts(aCase({ stripe: 2, holds: 0 })), [{ key: 'messages', title: 'Messages', caption: 'You wrote 4 times. Stripe replied 2 times.', tone: '' }]);
+  // one hold among several is said, not flagged; every reply a hold is
+  assert.equal(caseFacts(aCase({ stripe: 3, holds: 1 }))[0].tone, '');
+  assert.equal(caseFacts(aCase({ stripe: 2, holds: 2 }))[0].tone, 'warn');
+  // Stripe's label is no news when it is not contradicted, or the case is closed
+  assert.equal(caseFacts(aCase({ says: 'in progress' })).some((x) => x.key === 'label'), false);
+  assert.equal(caseFacts(aCase({ open: false, flags: ['waiting_on_you_unasked'] })).some((x) => x.key === 'label'), false);
+  assert.deepEqual(caseFacts(aCase({ open: false, flags: ['closed_unanswered', 'closed_on_you'] })).map((x) => x.title).slice(1), ['Closed, then reopened']);
 });
 
 test('the strip has words for a screen reader', () => {

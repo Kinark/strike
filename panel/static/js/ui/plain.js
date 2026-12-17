@@ -295,13 +295,16 @@ export function tabs(id, items, o = {}) {
 }
 
 /** A tile: a short title, a caption that explains it, and where
- *  it goes. When it goes somewhere the whole tile is the link.
+ *  it goes. When it goes somewhere the whole tile is the link. A `tone` puts a
+ *  dot of that colour before the title; the title's words carry the meaning.
+ *  `go` names where it goes: a few words, or an element (a case's name, cut to one line).
  *  @param {{title: Child, n?: string, caption?: Child, extra?: Child,
- *    href?: string, go?: string, cls?: string}} o */
+ *    href?: string, go?: Child, cls?: string, tone?: string}} o */
 export function tile(o) {
   const inner = [
     h('span', { class: 'tile__top' },
       o.n ? h('span', { class: 'tile__n num', 'aria-hidden': 'true' }, o.n) : null,
+      o.tone ? h('span', { class: `tile__dot tile__dot--${o.tone}`, 'aria-hidden': 'true' }) : null,
       h('span', { class: 'tile__title' }, o.title)),
     o.caption ? h('span', { class: 'tile__caption' }, o.caption) : null,
     o.extra ?? null,

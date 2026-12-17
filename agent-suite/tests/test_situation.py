@@ -480,10 +480,13 @@ class TestSituation(unittest.TestCase):
         tiles = {p["id"]: p for p in s["plan"]}
         self.assertEqual(tiles["fix"]["caption"], "Nothing is missing or mismatched")  # done
         said = tiles["cases"]["caption"]
-        for want in ("message to Stripe support", "ready to copy", "what is still required",
-                     "who decides", "why your money is held",
-                     "one of your 2 open support cases, not in all of them"):
-            self.assertIn(want, said)
+        seen = cases.analyse(LIST, CONVS, NOW)
+        kept = by_id(seen["cases"], seen["overall"]["keep"])["subject"]
+        # the title says what it is; the caption is the case and what becomes of the others
+        self.assertEqual(said, f"One message, ready to send, in one case: “{kept}”. "
+                               "Leave your other open case as it is, and open no new one.")
+        self.assertLessEqual(len(said.split()), 30)
+        self.assertEqual(tiles["cases"]["toText"], "Review and send")   # the page sends it
         self.assertNotIn("earlier steps", said)                   # nothing left to settle
         out = tiles["outside"]["caption"]
         self.assertIn("Support has no deadline", out)
@@ -492,6 +495,46 @@ class TestSituation(unittest.TestCase):
         for p in s["plan"]:
             self.assertNotIn("figure", p)
             self.assertLessEqual(len(p["title"]), 20, p["title"])  # a name, not a sentence
+
+    def test_the_message_step_says_what_becomes_of_the_other_cases(self):
+        seen = cases.analyse(LIST, CONVS, NOW)
+        keep = seen["overall"]["keep"]
+        other = next(c for c in seen["cases"] if c["open"] and c["id"] != keep)
+        # a question Stripe asked in another case is still answered there
+        other["pendingAsk"] = True
+        said = by_id(the_situation(cases=seen)["plan"], "cases")["caption"]
+        self.assertIn("Stripe asked you something in your other open case: answer that "
+                      "there. Write nothing else in it, and open no new one.", said)
+        self.assertNotIn("Leave your other", said)
+        # several others are counted, and the one case is still named
+        seen["overall"]["open"] = 4
+        said = by_id(the_situation(cases=seen)["plan"], "cases")["caption"]
+        self.assertIn("Stripe asked you something in 1 of your other 3 open cases: answer "
+                      "that there. Write nothing else in them, and open no new one.", said)
+        other["pendingAsk"] = False
+        # a question in the case that is kept is not a question in another one
+        by_id(seen["cases"], keep)["pendingAsk"] = True
+        said = by_id(the_situation(cases=seen)["plan"], "cases")["caption"]
+        self.assertIn("Leave your other 3 open cases as they are, and open no new one.", said)
+        self.assertIn("One message, ready to send, in one case: “", said)
+        # one open case has no others to speak of
+        seen["overall"]["open"] = 1
+        said = by_id(the_situation(cases=seen)["plan"], "cases")["caption"]
+        self.assertIn("One message, ready to send in your open case, “", said)
+        self.assertTrue(said.endswith("”. Open no new one."), said)
+        self.assertNotIn("other", said)
+        # the owner's own title can run to a line: it is cut at a word inside the sentence
+        by_id(seen["cases"], keep)["subject"] = ("Re: Verification case — unrequest the six "
+                                                 "Financial Accounts capabilities")
+        said = by_id(the_situation(cases=seen)["plan"], "cases")["caption"]
+        self.assertIn("“Re: Verification case — unrequest the…”.", said)
+        self.assertEqual(situation._short("Payouts"), "Payouts")
+        self.assertEqual(situation._short("x" * 50), "x" * 39 + "…")
+        self.assertEqual(situation._short("a" * 39 + " b"), "a" * 39 + "…")
+        self.assertEqual(situation._short("a" * 38 + " b"), "a" * 38 + " b")   # 40: fits
+        # a cut never ends on the punctuation it stopped at
+        self.assertEqual(situation._short("Verification case for the six accounts: unrequest them"),
+                         "Verification case for the six accounts…")
 
     def test_a_real_requirement_is_answerable(self):
         acct = business()

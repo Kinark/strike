@@ -333,7 +333,7 @@ pnpm check     # every test suite and linter
 pnpm build     # regenerate public/ and agent-suite/data (needs the private foundation)
 ```
 
-**`pnpm check`** runs the engine's 449 tests, the panel server's 28, the portal's
+**`pnpm check`** runs the engine's 450 tests, the panel server's 28, the portal's
 and panel's JavaScript tests and linters, and the panel's type check. The engine's tests never touch the network, a real browser, the
 Keychain or your session: `agent-suite/tests/_guard.py` replaces every way out with a
 hard failure.

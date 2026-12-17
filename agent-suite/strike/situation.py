@@ -76,6 +76,18 @@ def _n(n: int, word: str, many: str = "") -> str:
     return f"{n} {word if n == 1 else (many or word + 's')}"
 
 
+# a case's subject inside a sentence: the owner's own titles run to a line or more
+SUBJECT_MAX = 40
+
+
+def _short(text: str, limit: int = SUBJECT_MAX) -> str:
+    """`text` cut at a word to `limit` characters, with an ellipsis when cut."""
+    if len(text) <= limit:
+        return text
+    cut = text[:limit].rsplit(" ", 1)[0] if " " in text[:limit] else text[:limit - 1]
+    return cut.rstrip(" ,;:.—–-") + "…"
+
+
 def _sum(*lists) -> list[dict]:
     total: dict[str, int] = {}
     for rows in lists:
@@ -409,7 +421,7 @@ def build(now: float, account_id: str, account=None, balance=None, paused=None,
              "Stripe's last message in each: no question, no request."],
             ["Nothing to send there. The one message you write in the case you keep "
              "says so, and so does the formal complaint."],
-            "cases", "Get the message"))
+            "cases", "Review and send"))
 
     # 6. escalation
     if fc["escalated"] and fc["escalatedDays"] >= 3:
@@ -556,14 +568,29 @@ def build(now: float, account_id: str, account=None, balance=None, paused=None,
                 "fix", "", "See it", done=checked))
         if cases_read and fc["open"]:
             n, o = fc["unasked"], fc["open"]
+            # the tile names the one case and says what becomes of the others: a
+            # question Stripe asked in one of them is still answered there. What
+            # the message asks is on the page the tile opens, in the message itself
+            listed = [c for c in _list(_dict(cases).get("cases")) if isinstance(c, dict)]
+            kept = next((c for c in listed if c.get("id") == fc["keep"]), None)
+            where = f"“{_short(_str(kept.get('subject')))}”" if kept else ""
+            asked = [c for c in listed if c.get("open") and c.get("pendingAsk")
+                     and c.get("id") != fc["keep"]]
+            others = "your other open case" if o == 2 else f"your other {o - 1} open cases"
             plan.append(step(
                 "cases", "Message to Stripe",
-                "A message to Stripe support is ready to copy. It asks what is still "
-                "required, who decides and by when, and why your money is held. "
-                + (f"Send it in one of your {o} open support cases, not in all of them."
-                   if o > 1 else "Send it in your open support case.")
-                + (" Do the earlier steps first, so it can say nothing is missing."
-                   if settle else ""),
+                ((f"One message, ready to send, in one case: {where}. " if where else
+                  "One message, ready to send, in one case. ")
+                 + (f"Stripe asked you something in "
+                    f"{others if o == 2 else f'{len(asked)} of {others}'}: answer "
+                    f"that there. Write nothing else in {'it' if o == 2 else 'them'}, "
+                    "and open no new one." if asked else
+                    f"Leave {others} as {'it is' if o == 2 else 'they are'}, and open "
+                    "no new one.")
+                 if o > 1 else
+                 "One message, ready to send in your open case"
+                 + (f", {where}" if where else "") + ". Open no new one.")
+                + (" Do the earlier steps first." if settle else ""),
                 " ".join(x for x in (
                     f"{fc['holds']} of Stripe's {fc['replies']} replies only say "
                     "“we are reviewing”." if fc["loop"] else "",
@@ -573,7 +600,7 @@ def build(now: float, account_id: str, account=None, balance=None, paused=None,
                     "It is drafted" + (f", and it says that {_n(n, 'case is', 'cases are')} "
                                        "marked as waiting on you though nothing was asked."
                                        if n else ".")) if x),
-                "cases", "", "Get the message"))
+                "cases", "", "Review and send"))
         if stuck:
             within = recourse.answer_within(facts["country"], facts["state"])
             t = support_only[0] if support_only else None

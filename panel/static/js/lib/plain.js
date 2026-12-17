@@ -70,7 +70,7 @@ export function caseLine(c) {
     parts.push('Stripe has not replied');
   } else {
     parts.push(`Stripe replied ${plural(c.stripe, 'time')}`
-      + (c.holds ? `, ${c.holds === c.stripe ? 'every time' : c.holds + ' of them'} only to say it is reviewing` : ''));
+      + (c.holds ? `, ${c.stripe === 1 ? '' : c.holds === c.stripe ? 'every time ' : c.holds + ' of them '}only to say it is reviewing` : ''));
   }
   return parts.join('. ') + '.';
 }
@@ -85,6 +85,66 @@ export function whoseMove(c) {
     return `You wrote last${c.waitingDays ? `, ${plural(c.waitingDays, 'day')} ago` : ''}: ${plural(c.unanswered, 'message')} without an answer.`;
   }
   return 'Stripe wrote last and asked you for nothing: there is nothing for you to do here.';
+}
+
+/** The flags the verdict or the messages fact already state, so they are not said twice. */
+const SAID = new Set(['unanswered', 'holding', 'closed_unanswered']);
+
+/** What to do in a case, as its one tile: a title that is the instruction, and
+ *  who wrote last. `keep` is the case the one message goes in; `others` is how
+ *  many other cases are open. `elsewhere` says the tile ends by naming the case
+ *  to write in instead.
+ *  @param {Case} c @param {{keep: boolean, others: number}} o
+ *  @returns {{title: string, caption: string, tone: string, elsewhere: boolean}} */
+export function caseVerdict(c, o) {
+  if (!c.read) return { title: 'Not read yet', caption: 'Its messages have not been read.', tone: '', elsewhere: false };
+  if (!c.open) {
+    return c.lastFrom === 'you'
+      ? { title: 'Closed unanswered', caption: 'Your last message got no answer before it was closed.', tone: 'warn', elsewhere: false }
+      : { title: 'Closed', caption: 'Stripe’s reply was the last message in it.', tone: '', elsewhere: false };
+  }
+  const last = c.pendingAsk ? 'Stripe asked you something here and you have not answered yet.'
+    : c.unanswered ? whoseMove(c) : 'Stripe wrote last and asked you for nothing.';
+  if (o.keep) {
+    const here = o.others ? `Your one message goes here; your other ${plural(o.others, 'open case')} can stay as ${o.others === 1 ? 'it is' : 'they are'}.` : 'Your message goes here.';
+    return { title: 'Write in this one', caption: `${last} ${here}`, tone: 'carbon', elsewhere: false };
+  }
+  // a question Stripe asked here is answered here; everything else goes in the one message
+  return c.pendingAsk
+    ? { title: 'Answer it here', caption: `${last} Answer that here. Your one message goes in another case:`, tone: 'carbon', elsewhere: true }
+    : { title: 'Leave this one as it is', caption: `${last} Your one message goes in another case:`, tone: '', elsewhere: true };
+}
+
+/** What the record of a case shows, beside its verdict: a label that waits on
+ *  you with nothing asked, the replies counted, then each remaining flag. A
+ *  title stands alone; nothing here repeats the verdict.
+ *  @param {Case} c
+ *  @returns {{key: string, title: string, caption: string, tone: string}[]} */
+export function caseFacts(c) {
+  if (!c.read) return [];
+  const out = [];
+  if (c.open && c.flags.includes('waiting_on_you_unasked')) {
+    out.push({ key: 'label', title: `Shown as ${c.says}`, caption: 'Stripe’s label for this case, though nothing in it waits on you.', tone: 'warn' });
+  }
+  const wrote = `You wrote ${plural(c.you, 'time')}.`;
+  if (!c.stripe) {
+    out.push({ key: 'messages', title: 'No reply from Stripe', caption: wrote, tone: 'warn' });
+  } else if (c.holds) {
+    const all = c.holds === c.stripe;
+    out.push({
+      key: 'messages', caption: wrote, tone: all || c.flags.includes('holding') ? 'warn' : '',
+      title: c.stripe === 1 ? 'The one reply only says “reviewing”'
+        : all ? `All ${c.stripe} replies only say “reviewing”`
+          : `${c.holds} of ${c.stripe} replies only ${c.holds === 1 ? 'says' : 'say'} “reviewing”`,
+    });
+  } else {
+    out.push({ key: 'messages', title: 'Messages', caption: caseLine(c), tone: '' });
+  }
+  for (const f of c.flags) {
+    const flag = SAID.has(f) || f === 'waiting_on_you_unasked' ? null : FLAGS[f];
+    if (flag) out.push({ key: f, title: flag.stamp, caption: flag.words, tone: flag.tone === 'quiet' ? '' : 'warn' });
+  }
+  return out;
 }
 
 /** A screen reader's version of the timeline strip. @param {Case} c */
