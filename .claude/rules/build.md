@@ -20,5 +20,8 @@ paths:
 - **Read the foundation by grep or by section**, with `python3 -I`: see
   `docs/foundation.md`.
 - Suite data is written with spaced JSON separators (compact JSON trips the gate).
+- **The icons in `portal/img/` and `panel/static/img/` are cut from `assets/logo/`** by
+  `python3 -I tools/build_brand.py` (needs ImageMagick; not a stage of `pnpm build`).
+  Never draw or edit one by hand. The gate cannot read an image: look at it.
 
 Records: `docs/decisions/audit-2026-12-15.md`, `fresh-history.md`, `portal.md`.

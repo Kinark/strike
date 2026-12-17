@@ -30,6 +30,13 @@ docs portal has its own system and does not share these tokens.
 | `--amber`, `--amber-mark`, `--amber-wash` | Amber | Needs action. |
 | `--note`, `--note-wash` | Bank-note green | Live, on, sent. |
 
+- **The hues are the logo's** (`assets/logo/`, 2026-12-17). Its field of blue is
+  carbon (hue 261), its navy is the ink and the night file's paper (261), the banknote
+  glass of its S is the paper (200) and the night file's ink (185), and the mint of its
+  highlight is the note green (168). Stamp red and amber are not in the logo and did
+  not move: they carry a meaning. Lightness steps are the ones measured before, so no
+  contrast pair fell (graphite 5.19:1 or more on every paper, 4.88:1 on carbon tint;
+  carbon 6.57:1 or more as text).
 - **Dark mode** is the "night file": the same hierarchy with lightness inverted. It
   is emitted twice, under `:root[data-theme='dark']` and under the
   `prefers-color-scheme` media query on `:root:not([data-theme])`, because no
@@ -66,6 +73,10 @@ docs portal has its own system and does not share these tokens.
     navigation.
 - **Proportions**: the index is 252 px; reading measure is 68ch; pages are at most
   1180 px wide; the bar is 52 px high.
+- **The mark**: the logo at 32 px (`--mark`) heads the index, beside the account's
+  label and name. It is decorative (`alt=""`): the page title already says strike. The
+  same logo is the tab icon. The files in `static/img/` are cut by
+  `tools/build_brand.py`, never by hand.
 
 ## Signature elements
 

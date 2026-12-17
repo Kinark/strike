@@ -21,10 +21,21 @@
 
 .index__account {
   display: grid;
-  gap: 2px;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 2px var(--s3);
   padding: var(--s4) var(--s4) var(--s3);
   border-bottom: 1px solid var(--rule);
 }
+.index__account > * { grid-column: 2; }
+/* the logo, beside the label and the name; the switcher runs under both */
+.index__account > .index__mark {
+  grid-column: 1;
+  grid-row: 1 / span 2;
+  align-self: center;
+  inline-size: var(--mark);
+  block-size: var(--mark);
+}
+.index__account > .index__switch { grid-column: 1 / -1; }
 .index__label {
   color: var(--graphite);
   font-size: 11px;

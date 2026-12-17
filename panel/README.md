@@ -341,7 +341,8 @@ save as a file is written by your browser, wherever you put it.
 ```
 server.py            HTTP: static files, the /api/* endpoints, the gates
 static/index.html    the shell: the index, the bar, the page
-static/css/          tokens → base → shell → parts → views → plain
+static/css/          tokens → base → shell → parts → views → plain; the hues are the logo's
+static/img/          the logo as the index's mark and the tab icons (cut by tools/build_brand.py)
 static/js/           vanilla ES modules, no dependencies, no build step
   main.js            the router: one view at a time, one AbortController per view
   store.js           one source of truth: state, the situation, the tree, drafts; one poll clock

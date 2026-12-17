@@ -101,4 +101,5 @@ engine. The repo is public at `Kinark/strike`.
 | [docs/decisions/panel-2026-12-15-account-file.md](docs/decisions/panel-2026-12-15-account-file.md), [panel-2026-12-12-tree.md](docs/decisions/panel-2026-12-12-tree.md) | The panel's earlier rewrites: the account file, the tree, the write path. |
 | [docs/decisions/audit-2026-12-15.md](docs/decisions/audit-2026-12-15.md) | The audit: private data found in output, schema roots, portal and engine fixes. |
 | [docs/decisions/fresh-history.md](docs/decisions/fresh-history.md), [readme-and-license.md](docs/decisions/readme-and-license.md) | The restarted git history, `.gitignore`, the gate's speed; the README and MIT license. |
+| [docs/decisions/brand-2026-12-17.md](docs/decisions/brand-2026-12-17.md) | The logo, the colours both sites take from it, the icons cut from it, and the README rewritten around a quick start. |
 | [docs/decisions/writes-without-gates-2026-12-17.md](docs/decisions/writes-without-gates-2026-12-17.md) | No write opt-in, no confirm, no interlock, no defusing, no resend guard; session and third-party routes callable. |

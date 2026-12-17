@@ -17,7 +17,8 @@
   height: var(--header-h);
 }
 
-.brand { font-weight: 700; font-size: var(--fs-15); letter-spacing: -0.01em; white-space: nowrap; color: var(--text); }
+.brand { display: inline-flex; align-items: center; gap: var(--sp-2); font-weight: 700; font-size: var(--fs-15); letter-spacing: -0.01em; white-space: nowrap; color: var(--text); }
+.brand-mark { width: var(--mark); height: var(--mark); flex: none; }
 .brand:hover { text-decoration: none; }
 .brand span { color: var(--accent); }
 
@@ -69,15 +70,35 @@
 .nav-item.on { color: var(--text); background: var(--accent-soft); font-weight: 600; }
 .nav-item.on .nav-count { color: var(--accent); }
 .nav-area.open { color: var(--text); font-weight: 600; }
-.nav-chev { width: 12px; height: 12px; flex: none; color: var(--faint); transition: transform var(--t-fast) var(--ease); }
+.nav-chev { width: 12px; height: 12px; flex: none; color: var(--faint); transition: transform var(--t-med) var(--ease); }
 .nav-area.open .nav-chev { transform: rotate(90deg); }
+/* closed areas sit one step in, and slide out level with their sub-list's rule
+ * as they open; the transition rides the link's own padding, not a re-layout */
 .nav-area:not(.open) { padding-left: var(--sp-2); }
+.nav-area { transition: padding-left var(--t-med) var(--ease); }
 .nav-count {
   flex: none; margin-left: auto;
   font-size: var(--fs-12); color: var(--faint);
   font-variant-numeric: tabular-nums;
 }
-.nav-sub { margin: 2px 0 var(--sp-2) 13px; padding-left: var(--sp-2); border-left: 1px solid var(--line); }
+/* A collapsed area's sub-list exists in the DOM, folded into a 0fr grid track:
+ * the browser animates the track to 1fr with nothing measured (grid-template-rows
+ * interpolates fr values; height/opacity are read back from the computed style
+ * each frame). The inner block minmax(0,1fr) row keeps its content from
+ * stretching the track while it opens. */
+.nav-sub {
+  display: grid;
+  grid-template-rows: 0fr;
+  margin: 2px 0 var(--sp-2) 13px;
+  padding-left: var(--sp-2);
+  border-left: 1px solid var(--line);
+  transition: grid-template-rows var(--t-med) var(--ease), opacity var(--t-med) var(--ease);
+  opacity: 0;
+}
+.nav-sub-in { overflow: hidden; min-height: 0; }
+.nav-sub.open { grid-template-rows: 1fr; opacity: 1; }
+/* the sub-list's own left rule fades with it (a 0fr track still shows it) */
+.nav-sub:not(.open) { border-left-color: transparent; }
 .nav-res { min-height: 28px; font-size: var(--fs-13); }
 
 /* ===== 3. tables ===== */

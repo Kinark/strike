@@ -1,22 +1,28 @@
 /* tokens.css — the only place values live. The panel is the owner's account
    file: paper, blue-black ink, pencil for what supports, carbon blue for what
    acts, and a red stamp kept for what is past due, held or destroys something.
-   The plain pages are the file's cover memo: the same paper, larger type. */
+   The plain pages are the file's cover memo: the same paper, larger type.
+
+   The hues are the logo's (assets/logo): its field of blue is carbon (261),
+   its navy is the ink and the night file, the banknote glass of its S is the
+   paper (200) and the night file's ink (185), and the mint of its highlight is
+   the note green (168). Stamp red and amber are not in the logo: they mean
+   something, so they stay what they were. */
 
 :root {
   color-scheme: light;
 
-  /* paper: one hue, lightness steps only */
-  --paper: oklch(0.985 0.006 85);
-  --paper-sunk: oklch(0.963 0.008 85);
-  --paper-shade: oklch(0.952 0.01 85);
-  --paper-raised: oklch(0.996 0.003 85);
+  /* paper: security paper, one hue, lightness steps only */
+  --paper: oklch(0.985 0.005 200);
+  --paper-sunk: oklch(0.962 0.007 200);
+  --paper-shade: oklch(0.95 0.009 200);
+  --paper-raised: oklch(0.996 0.003 200);
 
   /* ink: text in four tiers */
-  --ink: oklch(0.24 0.03 262);
-  --pencil: oklch(0.42 0.022 262);
-  --graphite: oklch(0.51 0.016 262);   /* ≥ 5:1 on every paper and wash */
-  --faint: oklch(0.7 0.01 262);        /* rules and marks only: never text */
+  --ink: oklch(0.23 0.045 261);
+  --pencil: oklch(0.41 0.035 261);
+  --graphite: oklch(0.5 0.026 258);   /* ≥ 5:1 on every paper and wash */
+  --faint: oklch(0.7 0.016 250);        /* rules and marks only: never text */
 
   /* rules: the only depth on paper */
   --rule: color-mix(in oklch, var(--ink) 10%, transparent);
@@ -24,10 +30,10 @@
   --rule-ink: color-mix(in oklch, var(--ink) 55%, transparent);
 
   /* carbon: links, the primary action, the request slip */
-  --carbon: oklch(0.45 0.16 268);
-  --carbon-ink: oklch(0.38 0.15 268);
-  --carbon-wash: oklch(0.955 0.022 268);
-  --carbon-tint: oklch(0.93 0.035 268);
+  --carbon: oklch(0.45 0.15 261);
+  --carbon-ink: oklch(0.38 0.14 262);
+  --carbon-wash: oklch(0.955 0.02 258);
+  --carbon-tint: oklch(0.93 0.032 258);
 
   /* stamp red: past due, critical, delete — nothing else */
   --stamp: oklch(0.53 0.19 27);
@@ -39,8 +45,8 @@
   --amber-wash: oklch(0.962 0.04 85);
 
   /* bank-note green: live, on */
-  --note: oklch(0.48 0.1 155);
-  --note-wash: oklch(0.958 0.028 155);
+  --note: oklch(0.47 0.085 168);
+  --note-wash: oklch(0.958 0.026 168);
 
   /* overlays lift; nothing else does */
   --lift: 0 0 0 1px color-mix(in oklch, var(--ink) 9%, transparent),
@@ -95,66 +101,67 @@
   --page-max: 1180px;
   --bar-h: 52px;
   --hit: 40px;
+  --mark: 32px;       /* the logo in the index */
 }
 
 /* night file: same hierarchy, inverted values; emitted twice because no
    selector says "no pinned theme and the system is dark" */
 :root[data-theme='dark'] {
   color-scheme: dark;
-  --paper: oklch(0.205 0.012 262);
-  --paper-sunk: oklch(0.18 0.012 262);
-  --paper-shade: oklch(0.235 0.014 262);
-  --paper-raised: oklch(0.25 0.015 262);
-  --ink: oklch(0.93 0.012 85);
-  --pencil: oklch(0.78 0.014 85);
-  --graphite: oklch(0.67 0.014 262);
-  --faint: oklch(0.5 0.012 262);
+  --paper: oklch(0.2 0.032 261);
+  --paper-sunk: oklch(0.172 0.03 261);
+  --paper-shade: oklch(0.232 0.035 261);
+  --paper-raised: oklch(0.25 0.038 261);
+  --ink: oklch(0.93 0.018 185);
+  --pencil: oklch(0.79 0.02 205);
+  --graphite: oklch(0.68 0.024 235);
+  --faint: oklch(0.5 0.03 255);
   --rule: color-mix(in oklch, var(--ink) 10%, transparent);
   --rule-strong: color-mix(in oklch, var(--ink) 17%, transparent);
   --rule-ink: color-mix(in oklch, var(--ink) 45%, transparent);
-  --carbon: oklch(0.74 0.12 268);
-  --carbon-ink: oklch(0.8 0.1 268);
-  --carbon-wash: oklch(0.26 0.04 268);
-  --carbon-tint: oklch(0.3 0.06 268);
+  --carbon: oklch(0.75 0.115 255);
+  --carbon-ink: oklch(0.81 0.095 255);
+  --carbon-wash: oklch(0.27 0.06 261);
+  --carbon-tint: oklch(0.31 0.08 261);
   --stamp: oklch(0.7 0.16 27);
-  --stamp-wash: oklch(0.27 0.045 27);
+  --stamp-wash: oklch(0.27 0.05 20);
   --amber: oklch(0.8 0.12 75);
   --amber-mark: oklch(0.78 0.13 75);
-  --amber-wash: oklch(0.27 0.035 75);
-  --note: oklch(0.76 0.1 155);
-  --note-wash: oklch(0.26 0.035 155);
+  --amber-wash: oklch(0.28 0.04 75);
+  --note: oklch(0.78 0.09 168);
+  --note-wash: oklch(0.27 0.04 172);
   --lift: 0 0 0 1px color-mix(in oklch, var(--ink) 12%, transparent),
           0 16px 40px -8px oklch(0 0 0 / 0.55);
-  --scrim: oklch(0.1 0.01 262 / 0.6);
+  --scrim: oklch(0.1 0.03 261 / 0.6);
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme]) {
     color-scheme: dark;
-    --paper: oklch(0.205 0.012 262);
-    --paper-sunk: oklch(0.18 0.012 262);
-    --paper-shade: oklch(0.235 0.014 262);
-    --paper-raised: oklch(0.25 0.015 262);
-    --ink: oklch(0.93 0.012 85);
-    --pencil: oklch(0.78 0.014 85);
-    --graphite: oklch(0.67 0.014 262);
-    --faint: oklch(0.5 0.012 262);
+    --paper: oklch(0.2 0.032 261);
+    --paper-sunk: oklch(0.172 0.03 261);
+    --paper-shade: oklch(0.232 0.035 261);
+    --paper-raised: oklch(0.25 0.038 261);
+    --ink: oklch(0.93 0.018 185);
+    --pencil: oklch(0.79 0.02 205);
+    --graphite: oklch(0.68 0.024 235);
+    --faint: oklch(0.5 0.03 255);
     --rule: color-mix(in oklch, var(--ink) 10%, transparent);
     --rule-strong: color-mix(in oklch, var(--ink) 17%, transparent);
     --rule-ink: color-mix(in oklch, var(--ink) 45%, transparent);
-    --carbon: oklch(0.74 0.12 268);
-    --carbon-ink: oklch(0.8 0.1 268);
-    --carbon-wash: oklch(0.26 0.04 268);
-    --carbon-tint: oklch(0.3 0.06 268);
+    --carbon: oklch(0.75 0.115 255);
+    --carbon-ink: oklch(0.81 0.095 255);
+    --carbon-wash: oklch(0.27 0.06 261);
+    --carbon-tint: oklch(0.31 0.08 261);
     --stamp: oklch(0.7 0.16 27);
-    --stamp-wash: oklch(0.27 0.045 27);
+    --stamp-wash: oklch(0.27 0.05 20);
     --amber: oklch(0.8 0.12 75);
     --amber-mark: oklch(0.78 0.13 75);
-    --amber-wash: oklch(0.27 0.035 75);
-    --note: oklch(0.76 0.1 155);
-    --note-wash: oklch(0.26 0.035 155);
+    --amber-wash: oklch(0.28 0.04 75);
+    --note: oklch(0.78 0.09 168);
+    --note-wash: oklch(0.27 0.04 172);
     --lift: 0 0 0 1px color-mix(in oklch, var(--ink) 12%, transparent),
             0 16px 40px -8px oklch(0 0 0 / 0.55);
-    --scrim: oklch(0.1 0.01 262 / 0.6);
+    --scrim: oklch(0.1 0.03 261 / 0.6);
   }
 }

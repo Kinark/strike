@@ -45,8 +45,10 @@ order in `index.html` IS the dependency graph:
 ```
 portal/
   index.html          # the shell: header, sidebar, view slot, script order
+  img/                # the logo as the header's mark and the tab icons (cut by tools/build_brand.py)
   css/
-    tokens.css        # colors, type, spacing, radii, motion — the only place values live
+    tokens.css        # colors, type, spacing, radii, motion — the only place values live;
+                      # the accent and the neutrals are the logo's blue, navy and glass
     base.css          # element defaults, layout shells, focus, reduced-motion
     components.css    # every named component (12 commented sections)
     responsive.css    # the viewport ladder (1100/880/640) + touch targets + print

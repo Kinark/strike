@@ -7,19 +7,21 @@
   color-scheme: light dark;
 
   /* surfaces & text — 60/30/10: surface carries the page, text is the 30 */
-  --bg: #f6f7f9;
+  --bg: #f3f8f9;
   --surface: #ffffff;
-  --surface-2: #eef0f4;        /* inset: code blocks, chips, table headers */
-  --surface-3: #e6e8ee;        /* pressed/hover inside surface-2 */
-  --text: #17191f;
-  --muted: #565d6b;
-  --faint: #626a76;
-  --line: #e3e6eb;
-  --line-strong: #c9cdd4;
+  --surface-2: #ebf1f4;        /* inset: code blocks, chips, table headers */
+  --surface-3: #e0eaed;        /* pressed/hover inside surface-2 */
+  --text: #101a2d;
+  --muted: #505c6c;
+  --faint: #5d6976;
+  --line: #dde4e7;
+  --line-strong: #c2ccd2;
 
-  /* the one accent (Stripe blurple — shared with the panel deliverable) */
-  --accent: #635bff;
-  --accent-strong: #4c45e6;    /* :active / hover-darkening */
+  /* the one accent: the blue field of the logo (assets/logo). The neutrals lean
+   * the same way: text and the dark surfaces are its navy, the light surfaces
+   * the pale glass of its S. Method and status colors are conventions, not brand. */
+  --accent: #2253aa;
+  --accent-strong: #163f8e;    /* :active / hover-darkening */
   --accent-ink: #ffffff;
   --accent-soft: color-mix(in srgb, var(--accent) 10%, transparent);
   --focus-ring: 0 0 0 2px color-mix(in srgb, var(--accent) 55%, transparent);
@@ -71,6 +73,7 @@
   --shadow-pop: 0 12px 32px rgba(0, 0, 0, 0.16), 0 2px 8px rgba(0, 0, 0, 0.10);
 
   --header-h: 57px;
+  --mark: 24px;                /* the logo beside the name */
   --sidebar-w: 300px;
   --content-w: 920px;
 }
@@ -87,19 +90,19 @@
 [data-theme="dark"] {
   color-scheme: dark;
 
-  --bg: #101319;
-  --surface: #1a1f28;
-  --surface-2: #222936;
-  --surface-3: #2a3342;
-  --text: #e8ebf0;
-  --muted: #a2abba;
-  --faint: #8b94a3;
-  --line: #2a3140;
-  --line-strong: #3b4354;
+  --bg: #070e1b;
+  --surface: #0e1727;
+  --surface-2: #162033;
+  --surface-3: #1f2b40;
+  --text: #ddebeb;
+  --muted: #a0b1b9;
+  --faint: #8898a2;
+  --line: #1e2839;
+  --line-strong: #313d52;
 
-  --accent: #7a74ff;
-  --accent-strong: #9089ff;
-  --accent-ink: #0d0f14;
+  --accent: #75aef5;
+  --accent-strong: #95c4ff;
+  --accent-ink: #070e1b;
 
   --get: #34d399;
   --post: #e3b341;
@@ -119,19 +122,19 @@
   :root:not([data-theme="light"]):not([data-theme="dark"]) {
     color-scheme: dark;
 
-    --bg: #101319;
-    --surface: #1a1f28;
-    --surface-2: #222936;
-    --surface-3: #2a3342;
-    --text: #e8ebf0;
-    --muted: #a2abba;
-    --faint: #8b94a3;
-    --line: #2a3140;
-    --line-strong: #3b4354;
+    --bg: #070e1b;
+    --surface: #0e1727;
+    --surface-2: #162033;
+    --surface-3: #1f2b40;
+    --text: #ddebeb;
+    --muted: #a0b1b9;
+    --faint: #8898a2;
+    --line: #1e2839;
+    --line-strong: #313d52;
 
-    --accent: #7a74ff;
-    --accent-strong: #9089ff;
-    --accent-ink: #0d0f14;
+    --accent: #75aef5;
+    --accent-strong: #95c4ff;
+    --accent-ink: #070e1b;
 
     --get: #34d399;
     --post: #e3b341;

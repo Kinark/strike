@@ -41,7 +41,10 @@ export function createShell(o) {
     class: 'index__switch', 'aria-label': 'Account',
     onchange: (/** @type {Event} */ e) => setAccount(Number(/** @type {HTMLSelectElement} */ (e.target).value)),
   });
+  // decorative: the page's title already says strike
+  const markEl = h('img', { class: 'index__mark', src: 'static/img/mark.png', width: '32', height: '32', alt: '' });
   const accountBlock = h('div', { class: 'index__account' },
+    markEl,
     h('p', { class: 'index__label' }, 'Your Stripe account'),
     nameEl, wordEl, switcher);
 
