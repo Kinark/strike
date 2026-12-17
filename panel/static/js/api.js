@@ -2,13 +2,12 @@
 // X-Panel header the server requires and the account index it is about.
 
 export class ApiError extends Error {
-  /** @param {number} status @param {string} message @param {{session?: boolean, unsure?: boolean}} [extra] */
+  /** @param {number} status @param {string} message @param {{session?: boolean}} [extra] */
   constructor(status, message, extra = {}) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
     this.session = !!extra.session;
-    this.unsure = !!extra.unsure;
   }
 }
 
@@ -24,7 +23,7 @@ async function decode(res) {
   try { body = await res.json(); } catch { /* an empty or non-JSON answer */ }
   if (!res.ok) {
     const msg = body && typeof body.error === 'string' ? body.error : `the panel answered ${res.status}`;
-    throw new ApiError(res.status, msg, { session: body?.session, unsure: body?.unsure });
+    throw new ApiError(res.status, msg, { session: body?.session });
   }
   return body;
 }
@@ -55,18 +54,19 @@ export async function post(path, body, signal) {
   return decode(res);
 }
 
-/** A picked file, sent raw (not JSON, not base64) for the server to preview as
- *  the multipart upload; the preview names its digest, never its bytes.
+/** A picked file, sent raw (not JSON, not base64) for the server to send as
+ *  the multipart upload. `path` 'attach' also writes the file's id into the
+ *  field (`field`, of route `id`) that asked for the document.
  *  @template T @param {File} file @param {Record<string, unknown>} params
- *  @param {AbortSignal} [signal] @returns {Promise<T>} */
-export async function upload(file, params, signal) {
+ *  @param {AbortSignal} [signal] @param {'upload' | 'attach'} [path] @returns {Promise<T>} */
+export async function upload(file, params, signal, path = 'upload') {
   const q = new URLSearchParams();
   for (const [k, v] of Object.entries(params)) {
     if (v === undefined || v === null) continue;
     q.set(k, typeof v === 'object' ? JSON.stringify(v) : String(v));
   }
   q.set('name', file.name);
-  const res = await fetch(`/api/upload?${q}`, {
+  const res = await fetch(`/api/${path}?${q}`, {
     method: 'POST',
     headers: { 'X-Panel': '1', 'Content-Type': 'application/octet-stream' },
     body: file,

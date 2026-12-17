@@ -3,7 +3,7 @@
 remedies (every rule and every published disabled reason has advice, every
 step names a real route), the advice on findings in look "attention", the
 error advice on a failed call, call "prepare" (what it fills, from where,
-what it refuses to fill, and that its preview is the one a confirm sends),
+what it refuses to fill, and that the call it names sends what it showed),
 and a write that answered 5xx being reported as unsure.
 
     python3 -I agent-suite/tests/test_fix.py
@@ -268,10 +268,8 @@ def prep_route(due=(), person_due=(), errors=(), live_company=None, representati
     return route
 
 
-def tools_rw(tmp, wire, allow_writes=True):
+def tools_rw(tmp, wire):
     t = tm.tools_on(tmp, wire)
-    assert t.cfg is not None
-    t.cfg["allow_writes"] = allow_writes
     t.details_path = Path(tmp) / "details.json"
     return t
 
@@ -290,30 +288,20 @@ class TestPrepare(tm.TmpCase):
         self.assertFalse([c for c in wire.calls if c["method"] != "GET"])   # nothing sent
         self.no_secret(out)
 
-    def test_the_confirm_it_names_sends_exactly_the_preview(self):
+    def test_the_call_it_names_sends_exactly_what_it_showed(self):
         sent: list = []
         wire = tm.Wire(prep_route(due=("company.address.city",),
                                   live_company={"address": {"city": "Porto"}}, sent=sent))
         t = tools_rw(self.tmp, wire)
         out = t.call("prepare")
         self.assertIn('change   company[address][city]: "Porto" → "Lisboa"', out)
-        m = re.search(r'call "(POST /v1/account)" args=(\{.*\}) confirm=true', out)
+        self.assertEqual(sent, [])                          # prepare itself sends nothing
+        m = re.search(r'call "(POST /v1/account)" args=(\{.*\})', out)
         self.assertIsNotNone(m)
         assert m is not None
-        res = t.call(m.group(1), args=json.loads(m.group(2)), confirm=True)
+        res = t.call(m.group(1), args=json.loads(m.group(2)))
         self.assertIn("200", res.split("\n", 1)[0])
         self.assertEqual(sent, [{"company[address][city]": "Lisboa"}])
-        with self.assertRaises(cb_mod.Refused):            # a preview confirms once
-            t.call(m.group(1), args=json.loads(m.group(2)), confirm=True)
-
-    def test_read_only_still_previews_but_leaves_nothing_to_confirm(self):
-        wire = tm.Wire(prep_route(due=("company.address.city",)))
-        t = tools_rw(self.tmp, wire, allow_writes=False)
-        out = t.call("prepare")
-        self.assertIn("PREVIEW (not sent)", out)
-        self.assertIn('read-only: "allow_writes" is off', out)
-        self.assertNotIn("confirm=true", out)
-        self.assertEqual(t.store()._index().get("previews") or {}, {})
 
     def test_what_is_never_prefilled(self):
         due = ("external_account", "tos_acceptance.date", "individual.dob.day",
@@ -381,21 +369,44 @@ class TestPrepare(tm.TmpCase):
 
 # -- a write that answered 5xx ---------------------------------------------------------------
 
+class TestWhatIsNeverPrefilled(unittest.TestCase):
+    """The advice for a slot the suite does not fill names the exact call."""
+
+    def row(self, field, key, **target):
+        return {"target": dict({"field": field, "route": "x", "what": ""}, **target),
+                "errors": [], "key": key}
+
+    def test_a_document_names_its_purpose_and_the_side_it_goes_in(self):
+        why = prep_mod._why_not(self.row("verification[document]",
+                                         "person_AAAA.verification.document"))
+        self.assertIn('"purpose": "identity_document"', why)
+        self.assertIn("verification[document][front]", why)
+
+    def test_a_top_level_document_list_is_a_document_too(self):
+        why = prep_mod._why_not(self.row(
+            "documents[bank_account_ownership_verification][files]",
+            "documents.bank_account_ownership_verification.files"))
+        self.assertIn('"purpose": "account_requirement"', why)
+        self.assertIn("[files] (a list)", why)
+
+    def test_a_risk_review_points_at_the_case_reply(self):
+        why = prep_mod._why_not(self.row("", "interv_AAAA", intervention=True))
+        self.assertIn("support_conversations/{support_conversation}", why)
+        self.assertIn("field message", why)
+
+
 class TestUnsureWrite(tm.TmpCase):
-    def test_a_5xx_write_says_it_may_have_landed(self):
+    def test_a_5xx_write_is_shown_as_its_status(self):
         class Wire(tm.Wire):
             def call(self, method, path, cls, body=None, opname=None, form=True, **kw):
                 res = super().call(method, path, cls, body, opname, form, **kw)
                 if method != "GET":
                     res["status"] = 502
-                    res["unsure"] = f"{method} {path} answered 502 — sent once, not resent"
                 return res
         t = tools_rw(self.tmp, Wire(prep_route()))
-        args = {"business_profile[name]": "Acme"}
-        t.call("POST /v1/account", args=args, dry_run=True)
-        out = t.call("POST /v1/account", args=args, confirm=True)
-        self.assertIn("UNSURE: POST /v1/account answered 502 — sent once, not resent", out)
-        self.assertIn('call "GET /v1/account"', out)
+        out = t.call("POST /v1/account", args={"business_profile[name]": "Acme"})
+        self.assertIn("POST /v1/account · 502", out)
+        self.assertNotIn("UNSURE", out)
 
 
 
@@ -404,8 +415,7 @@ class TestUnsureWrite(tm.TmpCase):
 class TestAfterTheSend(tm.TmpCase):
     def _write_once(self, t):
         args = {"business_profile[name]": "Acme"}
-        t.call("POST /v1/account", args=args, dry_run=True)
-        return t.call("POST /v1/account", args=args, confirm=True)
+        return t.call("POST /v1/account", args=args)
 
     def test_a_store_that_fails_after_the_send_still_reports_the_status(self):
         wire = tm.Wire(prep_route())

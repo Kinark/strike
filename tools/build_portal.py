@@ -222,7 +222,7 @@ def leaks(text: str) -> list[str]:
 # (2026-12-12, twice: GET /ajax/sessions killed one browser cookie,
 # /ajax/invalidate_session killed the next session mid-sweep) or part of the
 # login/handoff surface that clobbers auth state. The portal warns on them
-# (`sess`); the agent suite quarantines them (build_agent_suite uses this).
+# (`sess`); scans skip them (build_agent_suite uses this).
 SESS_RE = re.compile(r"/ajax/sessions|/ajax/invalidate_session|/sessions/handoff"
                      r"|/ajax/login/|/login_as_session_role")
 

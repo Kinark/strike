@@ -14,7 +14,6 @@ Two stores with different lifetimes, on purpose:
                  (r1, r2, …) so it can be read in parts instead of pasted
                  whole; the last body per (route, arguments) is what "changed
                  since last time" compares against. Capped, oldest evicted.
-                 It also holds the write previews a confirm must match.
 
 Both are safe with two processes at once (the MCP server and a CLI call):
 every update is read-modify-write under an flock, written to a temp file in
@@ -39,7 +38,6 @@ RECENT_MAX = 40
 NOTES_PER_ADDRESS = 6
 STORE_MAX = 120          # response bodies kept
 STORE_BYTES_MAX = 64 << 20  # and their bytes: a 96-read batch is ~2.6 MB
-PREVIEW_TTL_S = 600      # a write preview is confirmable for ten minutes
 PIN_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
 
 
@@ -287,7 +285,6 @@ class ResponseStore:
         idx.setdefault("seq", 0)
         idx.setdefault("sig", {})        # request signature → latest handle
         idx.setdefault("order", [])      # handles, oldest first
-        idx.setdefault("previews", {})   # request signature → preview time
         return idx
 
     def put(self, route: str, args: dict | None, variables: dict | None,
@@ -377,43 +374,3 @@ class ResponseStore:
             entry = _read(self.dir / f"{h}.json", None)
             if entry is not None:
                 yield entry
-
-    # -- write previews: a confirm must match a preview that was actually shown ----
-
-    @staticmethod
-    def _preview_at(v) -> tuple[int, str]:
-        # an entry is [time, digest of the previewed request]; older stores
-        # held the bare time
-        return (int(v[0]), str(v[1])) if isinstance(v, list) else (int(v), "")
-
-    def preview_put(self, sig: str, digest: str = "") -> None:
-        """Record that the request named `sig` was shown; `digest` names the
-        exact wire request the preview showed, so a confirm in another process
-        can tell whether it would still send the same thing."""
-        self._ensure()
-        now = int(time.time())
-        with _locked(self.index_path):
-            idx = self._index()
-            idx["previews"] = {s: v for s, v in idx["previews"].items()
-                               if now - self._preview_at(v)[0] < PREVIEW_TTL_S}
-            idx["previews"][sig] = [now, digest]
-            _write(self.index_path, idx)
-
-    def preview_pop(self, sig: str) -> str | None:
-        """Consume the live preview of exactly this request: its digest ('' if
-        none was recorded), or None when there is no live preview."""
-        if not self.index_path.exists():
-            return None
-        now = int(time.time())
-        with _locked(self.index_path):
-            idx = self._index()
-            v = idx["previews"].pop(sig, None)
-            _write(self.index_path, idx)
-        if v is None:
-            return None
-        at, digest = self._preview_at(v)
-        return digest if now - at < PREVIEW_TTL_S else None
-
-    def preview_take(self, sig: str) -> bool:
-        """True once for a live preview of exactly this request; it is consumed."""
-        return self.preview_pop(sig) is not None

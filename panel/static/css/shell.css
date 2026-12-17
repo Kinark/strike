@@ -151,14 +151,6 @@
   padding: var(--s3) var(--s4) var(--s4);
   border-top: 1px solid var(--rule);
 }
-.index__mode {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--s1) var(--s2);
-  color: var(--graphite);
-  font-size: var(--t-xs);
-}
 .index__theme {
   display: inline-flex;
   margin-left: calc(-1 * var(--s2));
@@ -341,6 +333,7 @@
 @media (max-width: 560px) {
   .scan__words { display: none; }
   .bar__crumbs .crumbs li:not(:last-child) { display: none; }
+  .bar__crumbs .crumbs li::before { content: none; }
 }
 
 @keyframes fade-in { from { opacity: 0; } }

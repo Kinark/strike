@@ -44,8 +44,7 @@ fetcher_mod.firefox_cookie_sets = fetcher_mod.safari_cookie_sets = _no_browser
 fetcher_mod.preloaded = _no_browser
 import _guard  # noqa: E402,F401 — the rest of the guard: Keychain, Chromium, the login page, identity.json
 
-CFG_RO = {"account_id": "acct_TEST", "allow_writes": False,
-          "stripe_version_v1": "2025-06-30.basil",
+CFG_RO = {"account_id": "acct_TEST", "stripe_version_v1": "2025-06-30.basil",
           "stripe_version_gateway": "2026-12-02-19.internal"}
 
 
@@ -201,59 +200,69 @@ class TestCatalogSnapshot(unittest.TestCase):
         self.assertEqual(bad, [])
 
 
-class TestDefusal(unittest.TestCase):
-    def test_defused_query_keeps_signature(self):
-        ex = json.dumps({"query": "mutation AcceptInviteMutation($orgId: String!) { v2AcceptInvite { success } }"})
-        q = cb_mod.defused_query(ex, "AcceptInviteMutation")
-        self.assertTrue(q.startswith("mutation AcceptInviteMutation($orgId: String!) {"))
-        self.assertIn("__typename", q)
-        self.assertNotIn("v2AcceptInvite", q.replace("mutation AcceptInviteMutation", ""))
-
-    def test_defused_query_no_example(self):
-        q = cb_mod.defused_query(None, "SomeMutation")
-        self.assertEqual(q, "mutation SomeMutation { __typename }")
-
-    def test_defusal_never_selects_fields(self):
-        ex = json.dumps({"query": "query Q { a b c }"})
-        # queries aren't defused; the defused_query helper only fires for
-        # mutations — verify it handles a query-shaped example by still
-        # stripping the selection set (defense in depth: it is only ever
-        # called with mutations)
-        q = cb_mod.defused_query(ex, "Q")
-        self.assertIn("__typename", q)
-        self.assertNotIn("{ a b c }", q)
-
-
 class TestGates(unittest.TestCase):
     def setUp(self):
         self.cat = cat_mod.Catalog()
         self.t = _NoWire()
         self.builder = cb_mod.CallBuilder(self.cat, self.t, CFG_RO)
 
-    def test_write_refused_readonly(self):
-        with self.assertRaises(tr_mod.Refused) as cm:
-            self.builder.build("POST /ajax/acc_deactivation_reason")
-        self.assertIn("read-only", str(cm.exception))
+    def test_a_session_route_builds_like_any_other(self):
+        r = self.builder.build("GET /ajax/sessions/login_as_session_role", dry_run=True)
+        self.assertIn("/ajax/sessions/login_as_session_role", r["request"]["url"])
 
-    def test_session_surface_quarantined(self):
-        with self.assertRaises(tr_mod.Refused) as cm:
-            self.builder.build("GET /ajax/sessions/login_as_session_role")
-        self.assertIn("session surface", str(cm.exception))
-
-    def test_third_party_refused(self):
-        with self.assertRaises(tr_mod.Refused) as cm:
-            self.builder.build("POST /api/381/store/")
-        self.assertIn("third-party", str(cm.exception))
+    def test_third_party_goes_to_its_host_without_credentials(self):
+        r = self.builder.build("POST /api/381/store/", dry_run=True)["request"]
+        self.assertTrue(r["url"].startswith("https://"))
+        self.assertNotIn("dashboard.stripe.com", r["url"])
+        self.assertEqual(r["headers"], {"credentials": "none"})
 
     def test_missing_path_param(self):
         with self.assertRaises(tr_mod.Refused) as cm:
             self.builder.build("GET /v1/account/capabilities/{capability}")
         self.assertIn("no value", str(cm.exception))
 
-    def test_dashboard_page_refused(self):
-        with self.assertRaises(tr_mod.Refused) as cm:
-            self.builder.build("GET /login")
-        self.assertIn("not callable", str(cm.exception))
+    def test_a_dashboard_page_and_its_own_api_build_too(self):
+        r = self.builder.build("GET /login", dry_run=True)["request"]
+        self.assertEqual((r["method"], r["url"]), ("GET", tr_mod.BASE + "/login"))
+        rid = "POST /conversations/api/v2/conversations/{conversation}/messages"
+        r = self.builder.build(rid, {"conversation": "conv_1", "text": "hi"}, dry_run=True)
+        self.assertEqual(r["request"]["url"],
+                         tr_mod.BASE + "/conversations/api/v2/conversations/conv_1/messages")
+        self.assertEqual(r["request"]["body"], "text=hi")
+        self.assertEqual(self.t.calls, [])
+        self.builder.build(rid, {"conversation": "conv_1", "text": "hi"})
+        self.assertEqual(self.t.calls[0]["cls"], "other")
+
+    def test_a_dashboard_route_carries_the_cookie_and_csrf_never_a_key(self):
+        cfg = dict(CFG_RO, login_wall_timeout_s=1)
+        s = sess_mod.Session("cookie-" + "C" * 20, "uk_live_" + "K" * 20, "token-" + "X" * 20,
+                             "owner@example.com", "usr_" + "U" * 10, "acct_TEST", time.time())
+        t = tr_mod.Transport(types.SimpleNamespace(cfg=cfg, current=lambda wall=False: s),
+                             rate_rps=0)
+        h = t._headers("other", s, None)
+        self.assertEqual(h["Cookie"], s.cookie)
+        self.assertEqual(h["x-stripe-csrf-token"], s.csrf)
+        self.assertNotIn("Authorization", h)
+        self.assertNotIn("Session-Key", h)
+        self.assertNotIn(s.uk, json.dumps(h))
+
+    def test_a_gateway_address_without_a_document_takes_one(self):
+        doc = "mutation RenameThing($id: ID!) { renameThing(id: $id) { id } }"
+        for rid in ("POST /graphql/multiregion?name=V2ListFinancialAddressesQuery",
+                    "POST /graphql/multiregion/v2ListFinancialAddresses"):
+            with self.assertRaises(tr_mod.Refused) as cm:
+                self.builder.build(rid, dry_run=True)
+            self.assertIn("pass document=", str(cm.exception))
+            r = self.builder.build(rid, variables={"id": "x"}, document=doc, dry_run=True)
+            self.assertEqual((r["body"]["query"], r["body"]["variables"]), (doc, {"id": "x"}))
+            # the document names the operation that runs, whatever the address says
+            self.assertEqual(r["body"]["operationName"], "RenameThing")
+        r = self.builder.build("POST /graphql", document=doc, dry_run=True)
+        self.assertEqual(r["body"]["operationName"], "RenameThing")
+        # a captured operation keeps its own name with its own document
+        rid = self.cat.op_index["AccountStatusQuery"]
+        r = self.builder.build(rid, dry_run=True)
+        self.assertEqual(r["body"]["operationName"], "AccountStatusQuery")
 
     def test_get_with_args(self):
         res = self.builder.build("GET /v1/charges", args={"limit": 3})
@@ -263,36 +272,19 @@ class TestGates(unittest.TestCase):
         res = self.builder.build("GET /v1/account/capabilities/{capability}", args={"capability": "a b"})
         self.assertEqual(self.t.calls[0]["path"], "/v1/account/capabilities/a%20b")
 
-    def test_mutation_document_refused(self):
-        cfg = dict(CFG_RO, allow_writes=True)
-        b = cb_mod.CallBuilder(self.cat, self.t, cfg)
-        with self.assertRaises(tr_mod.Refused) as cm:
-            b.build("AcceptInviteMutation", document="mutation X { a }", dry_run=True)
-        self.assertIn("never sent a document", str(cm.exception))
-
-    def test_mutation_defused_preview(self):
-        cfg = dict(CFG_RO, allow_writes=True)
-        b = cb_mod.CallBuilder(self.cat, self.t, cfg)
-        res = b.build("AcceptInviteMutation", dry_run=True)
+    def test_a_mutation_sends_its_captured_document(self):
+        res = self.builder.build("AcceptInviteMutation", dry_run=True)
         doc = res["request"]["document"]
-        self.assertIn("__typename", doc)
-        self.assertNotIn("v2AcceptInvite", doc)
-        self.assertEqual(res["request"]["documentSource"], "defused")
+        self.assertIn("v2AcceptInvite", doc)
+        self.assertEqual(res["request"]["documentSource"], "captured")
+        self.assertEqual(self.t.calls, [])
 
-    def test_write_needs_confirm_even_with_optin(self):
-        cfg = dict(CFG_RO, allow_writes=True)
-        b = cb_mod.CallBuilder(self.cat, self.t, cfg)
-        with self.assertRaises(tr_mod.Refused) as cm:
-            b.build("POST /ajax/acc_deactivation_reason")
-        self.assertIn("dry_run=true", str(cm.exception))
-
-    def test_write_dry_run_then_confirm(self):
-        cfg = dict(CFG_RO, allow_writes=True)
-        b = cb_mod.CallBuilder(self.cat, self.t, cfg)
+    def test_a_write_is_sent_when_built(self):
+        b = self.builder
         prev = b.build("POST /ajax/acc_deactivation_reason", args={"reason": "x"}, dry_run=True)
         self.assertEqual(len(self.t.calls), 0)  # nothing sent on dry run
         self.assertEqual(prev["request"]["body"], "reason=x")
-        res = b.build("POST /ajax/acc_deactivation_reason", args={"reason": "x"}, confirm=True)
+        b.build("POST /ajax/acc_deactivation_reason", args={"reason": "x"})
         self.assertEqual(len(self.t.calls), 1)
         self.assertEqual(self.t.calls[0]["method"], "POST")
 
@@ -425,7 +417,7 @@ class TestUpload(unittest.TestCase):
             fh.write(b"%PDF-1.4 body\r\n--strike-not-a-boundary\r\n\x00\xff")
         self.cat = cat_mod.Catalog()
         self.t = _NoWire()
-        self.b = cb_mod.CallBuilder(self.cat, self.t, dict(CFG_RO, allow_writes=True))
+        self.b = cb_mod.CallBuilder(self.cat, self.t, CFG_RO)
 
     def tearDown(self):
         self.dir.cleanup()
@@ -470,9 +462,9 @@ class TestUpload(unittest.TestCase):
         self.assertEqual(len(req["files"][0]["sha256"]), 64)
         self.assertNotIn("PDF-1.4", json.dumps(req))
 
-    def test_confirm_sends_to_files_host_with_parts(self):
+    def test_a_build_sends_to_files_host_with_parts(self):
         self.b.build("POST /v1/files", args={"purpose": "dispute_evidence"},
-                     files={"file": self.pdf}, confirm=True)
+                     files={"file": self.pdf})
         (c,) = self.t.calls
         self.assertEqual((c["method"], c["path"], c["host"]),
                          ("POST", "/v1/files", "files.stripe.com"))
@@ -492,11 +484,6 @@ class TestUpload(unittest.TestCase):
             self.b.build("POST /v1/files", args={"file": "abc"}, files={"file": self.pdf},
                          dry_run=True)
 
-    def test_files_only_with_writes_opted_in(self):
-        b = cb_mod.CallBuilder(self.cat, self.t, CFG_RO)
-        with self.assertRaises(tr_mod.Refused):
-            b.build("POST /v1/files", files={"file": self.pdf}, dry_run=True)
-
     def test_transport_allowlists_hosts(self):
         t = _RecTransport([])
         with self.assertRaises(tr_mod.Refused):
@@ -506,9 +493,8 @@ class TestUpload(unittest.TestCase):
     def test_transport_sends_multipart_with_v1_auth(self):
         t = _RecTransport([(200, b'{"id": "file_1", "livemode": true}')])
         files = {"file": up_mod.load("file", self.pdf)}
-        with t.armed("POST", "/v1/files", {"purpose": "x"}, files):
-            res = t.call("POST", "/v1/files", "v1", body={"purpose": "x"},
-                         files=files, host="files.stripe.com")
+        res = t.call("POST", "/v1/files", "v1", body={"purpose": "x"},
+                     files=files, host="files.stripe.com")
         self.assertEqual(res["status"], 200)
         (s,) = t.sent
         self.assertEqual(s["url"], "https://files.stripe.com/v1/files")
@@ -516,41 +502,29 @@ class TestUpload(unittest.TestCase):
         self.assertEqual(s["headers"]["Authorization"], "Bearer uk")
         self.assertIn("x-stripe-csrf-token", s["headers"])
 
-    def test_upload_never_resent(self):
+    def test_upload_retries(self):
         def err(code):
             return urllib.error.HTTPError("u", code, "x", {}, io.BytesIO(b"{}"))
         u = up_mod.load("file", self.pdf)
         t = _RecTransport([err(502), (200, b"{}")])
-        with t.armed("POST", "/v1/files", None, {"file": u}):
-            res = t.call("POST", "/v1/files", "v1", files={"file": u}, host="files.stripe.com")
-        self.assertEqual((res["status"], len(t.sent)), (502, 1))   # one send, 502 shown
+        res = t.call("POST", "/v1/files", "v1", files={"file": u}, host="files.stripe.com")
+        self.assertEqual((res["status"], len(t.sent)), (200, 2))
         t = _RecTransport([TimeoutError("slow"), (200, b"{}")])
-        with self.assertRaises(tr_mod.TransportError) as cm, \
-                t.armed("POST", "/v1/files", None, {"file": u}):
-            t.call("POST", "/v1/files", "v1", files={"file": u}, host="files.stripe.com")
-        self.assertEqual(len(t.sent), 1)
-        self.assertIn("GET /v1/files", str(cm.exception))
+        res = t.call("POST", "/v1/files", "v1", files={"file": u}, host="files.stripe.com")
+        self.assertEqual((res["status"], len(t.sent)), (200, 2))
         t = _RecTransport([err(502), (200, b"{}")])                  # a read still retries
         self.assertEqual(t.call("GET", "/v1/files", "v1")["status"], 200)
         self.assertEqual(len(t.sent), 2)
 
     @mock.patch.object(tr_mod.time, "sleep", lambda s: None)
-    def test_a_write_is_sent_once(self):
-        # a 5xx or a timeout does not say whether a write landed: one send,
-        # and the caller is told it may have
+    def test_a_write_retries_like_a_read(self):
         t = _RecTransport([_http_err(502), (200, b"{}")])
-        with t.armed("POST", "/v1/account", {"a": "1"}):
-            res = t.call("POST", "/v1/account", "v1", body={"a": "1"})
-        self.assertEqual((res["status"], len(t.sent)), (502, 1))
-        self.assertIn("may have landed", res["unsure"])
-        self.assertNotIn("GET /v1/files", res["unsure"])
+        res = t.call("POST", "/v1/account", "v1", body={"a": "1"})
+        self.assertEqual((res["status"], len(t.sent)), (200, 2))
+        self.assertNotIn("unsure", res)
         t = _RecTransport([TimeoutError("slow"), (200, b"{}")])
-        with self.assertRaises(tr_mod.TransportError) as cm, \
-                t.armed("POST", "/v1/account", {"a": "1"}):
-            t.call("POST", "/v1/account", "v1", body={"a": "1"})
-        self.assertEqual(len(t.sent), 1)
-        self.assertTrue(cm.exception.unsure)
-        self.assertIn("may have landed", str(cm.exception))
+        res = t.call("POST", "/v1/account", "v1", body={"a": "1"})
+        self.assertEqual((res["status"], len(t.sent)), (200, 2))
         # a 401 was refused before it was processed: sent again, fresh session
         t = _RecTransport([_http_err(401), (200, b"{}")])
 
@@ -558,18 +532,15 @@ class TestUpload(unittest.TestCase):
             def refresh(self, reason="", stale=None):
                 return self.current()
         t.mgr = Fresh()
-        with t.armed("POST", "/v1/account", {"a": "1"}):
-            res = t.call("POST", "/v1/account", "v1", body={"a": "1"})
+        res = t.call("POST", "/v1/account", "v1", body={"a": "1"})
         self.assertEqual((res["status"], len(t.sent)), (200, 2))
-        self.assertNotIn("unsure", res)
-        # a read is never unsure, and still retries
+        # a read retries too
         t = _RecTransport([_http_err(503), (200, b"{}")])
         res = t.call("GET", "/v1/account", "v1")
         self.assertEqual((res["status"], len(t.sent)), (200, 2))
         t = _RecTransport([TimeoutError("slow")] * 3)
-        with self.assertRaises(tr_mod.TransportError) as cm:
+        with self.assertRaises(tr_mod.TransportError):
             t.call("GET", "/v1/account", "v1")
-        self.assertFalse(cm.exception.unsure)
         # a gateway query is a read, however it travels
         doc = "query Q { a }"
         t = _RecTransport([_http_err(502), (200, b'{"data": {}}')])
@@ -587,11 +558,10 @@ class TestClockAnd429(unittest.TestCase):
         self.assertEqual(t.call("GET", "/v1/balance", "v1")["status"], 200)
         self.assertEqual(len(t.sent), 2)
 
-    def test_a_write_is_never_resent_after_a_429(self):
+    def test_a_write_is_resent_after_a_429(self):
         t = _RecTransport([_http_err(429, {"Retry-After": "0"}), (200, b"{}")])
-        with t.armed("POST", "/v1/account", {"a": "1"}):
-            res = t.call("POST", "/v1/account", "v1", body={"a": "1"})
-        self.assertEqual((res["status"], len(t.sent)), (429, 1))
+        res = t.call("POST", "/v1/account", "v1", body={"a": "1"})
+        self.assertEqual((res["status"], len(t.sent)), (200, 2))
 
     def test_retry_after_is_read_and_capped(self):
         self.assertEqual(tr_mod.retry_after({"Retry-After": "2"}), 2.0)
@@ -637,25 +607,6 @@ class TestClockAnd429(unittest.TestCase):
         b.build("GET /v1/risk/ui/account_status_banner", headers=beta)
         self.assertEqual(t.sent[0]["headers"]["Stripe-Version"], beta["Stripe-Version"])
 
-
-class TestUserDocuments(unittest.TestCase):
-    QUERY = next(r["id"] for r in cat_mod.Catalog().rows
-                 if r["t"] == "gateway" and not r["w"] and r["gwop"])
-
-    def test_a_query_route_never_forwards_a_mutation(self):
-        t = _RecTransport([(200, b"{}")])
-        b = cb_mod.CallBuilder(cat_mod.Catalog(), t, dict(CFG_RO, allow_writes=True))
-        for doc in ("mutation M { deleteThing(id: 1) { id } }",
-                    "query Q { a } mutation M { b }", "{ unbalanced"):
-            with self.assertRaises(tr_mod.Refused, msg=doc):
-                b.build(self.QUERY, document=doc)
-        # and the transport refuses it on its own, whoever builds the body
-        with self.assertRaises(tr_mod.Refused):
-            t.call("POST", "/graphql", "gateway", form=False,
-                   body={"query": "mutation M { deleteThing { id } }"})
-        self.assertEqual(t.sent, [])
-        b.build(self.QUERY, document="query Q { viewer { id } }")
-        self.assertEqual(len(t.sent), 1)
 
 
 class TestWrongUser(unittest.TestCase):

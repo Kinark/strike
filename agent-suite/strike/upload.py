@@ -3,9 +3,8 @@
 takes the `file_…` id this one returns).
 
 A file is read once, into memory, and the bytes that were hashed are the bytes
-that are sent: the preview shows the digest, the confirm re-reads the file and
-must produce the same digest, so a file edited between preview and confirm is
-refused instead of silently sent. Nothing here ever prints the bytes.
+that are sent: the preview shows the digest of the bytes the send carries.
+Nothing here ever prints the bytes.
 """
 from __future__ import annotations
 

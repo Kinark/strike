@@ -1,6 +1,7 @@
 /* tokens.css — the only place values live. The panel is the owner's account
    file: paper, blue-black ink, pencil for what supports, carbon blue for what
-   acts, and a red stamp kept for what is past due or destroys something. */
+   acts, and a red stamp kept for what is past due, held or destroys something.
+   The plain pages are the file's cover memo: the same paper, larger type. */
 
 :root {
   color-scheme: light;
@@ -61,6 +62,7 @@
   --t-lg: 20px;
   --t-xl: 24px;
   --t-hero: 34px;
+  --t-read: 16px;        /* the plain pages are read, not scanned */
   --stamp-size: 10.5px;
 
   /* space: 4px base, workbench-tight */
@@ -77,6 +79,7 @@
   --r-stamp: 3px;
   --r-control: 4px;
   --r-panel: 6px;
+  --r-bubble: 14px;   /* a chat message; its tail corner is --r-stamp */
   --r-dialog: 10px;
 
   /* motion */

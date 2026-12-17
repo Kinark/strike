@@ -1,7 +1,7 @@
 {
   "name": "strike",
   "version": "2.0.0",
-  "description": "The full Stripe Dashboard API as an agent suite: 5,219 catalogued routes and gateway operations behind five verbs (find, look, call, keep, session) that page the surface in on demand. Sessions come from your own browser's Dashboard login (opened at the login page when needed, refreshed on expiry); read-only by default. MCP-first; a skill covers clients that don't speak MCP.",
+  "description": "The full Stripe Dashboard API as an agent suite: 5,219 catalogued routes and gateway operations behind five verbs (find, look, call, keep, session) that page the surface in on demand. Sessions come from your own browser's Dashboard login (opened at the login page when needed, refreshed on expiry); writes are sent when called. MCP-first; a skill covers clients that don't speak MCP.",
   "author": {"name": "strike project"},
   "keywords": ["stripe", "api", "dashboard", "mcp", "graphql"],
   "license": "MIT",

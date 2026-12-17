@@ -453,6 +453,7 @@
   border-bottom: 1px solid var(--rule);
   font-weight: 600;
 }
+.group__about { max-width: var(--measure); margin: 0 0 var(--s4); }
 .group__fields {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr));
@@ -510,7 +511,13 @@
 }
 .details__acts { display: flex; flex-wrap: wrap; gap: var(--s2); }
 .details__bar + .note { margin-bottom: var(--s5); }
-.details { display: grid; gap: var(--s6); max-width: 980px; }
+.details { display: grid; max-width: 980px; }
+/* one group open at a time; the closed ones say how much of them is filled */
+.group-row { border-bottom: 1px solid var(--rule); }
+.fold--group .fold__label { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--s1) var(--s4); }
+.group__name { font-weight: 600; }
+.group__filled { color: var(--graphite); font-size: var(--t-sm); font-variant-numeric: tabular-nums; }
+.details > .form__foot { margin-top: var(--s4); }
 .details .field[data-proposed='true'] .input { border-color: color-mix(in oklch, var(--carbon) 50%, transparent); background: var(--carbon-wash); }
 .details__status { color: var(--pencil); font-size: var(--t-sm); }
 

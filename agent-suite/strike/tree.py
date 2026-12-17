@@ -241,34 +241,34 @@ def is_gateway_itself(row: dict) -> bool:
     """`POST /graphql` with no operation: the gateway's own address. Every
     operation it serves is its own route (`?name=…`); this one has no document,
     so there is nothing to send (the full read of 2026-12-15 planned the three
-    of them as reads, and the write interlock refused each)."""
+    of them as reads; none has a document to send)."""
     return row["t"] == "gateway" and not row.get("gwop")
 
 
 def is_read(row: dict) -> bool:
-    """A route the panel may run without any confirmation."""
-    return (not row["w"] and not row["tp"] and not row["sess"]
-            and row["t"] in CALLABLE and not is_gateway_itself(row)
+    """A route that only reads: what a check may run on its own."""
+    return (not row["w"] and (row["t"] in CALLABLE or row["tp"])
+            and not is_gateway_itself(row)
             and (row["t"] == "gateway" or row["m"] == "GET"))
 
 
 def is_bulk_readable(row: dict) -> bool:
     """A read a scan may run unattended: answered live before (organic capture
     or probe 2xx) and needing nothing the panel cannot supply itself."""
-    return (is_read(row) and row["prov"] in ("c", "p")
+    # a session route signs the scan out, and a third-party host is not the
+    # account: both are read on request, not swept
+    return (is_read(row) and not row["tp"] and not row["sess"]
+            and row["prov"] in ("c", "p")
             and all(p in AUTO_PARAMS for p in path_params(row["p"])))
 
 
 def route_kind(row: dict) -> str:
-    """read | write | delete | page | external | session | upload | gateway —
-    what the UI offers. An upload is the multipart route (POST /v1/files);
-    `gateway` is the gateway's own address, listed and never called."""
-    if row["tp"]:
-        return "external"
-    if row["sess"]:
-        return "session"
-    if row["t"] not in CALLABLE:
-        return "page"
+    """read | write | delete | page | upload | gateway — what the UI offers.
+    An upload is the multipart route (POST /v1/files); `gateway` is the
+    gateway's own address, which has no document to send. A third-party
+    route is read or written on its own host, without Stripe credentials."""
+    if row["t"] not in CALLABLE and not row["tp"] and row["m"] == "GET":
+        return "page"      # a Dashboard page: it answers HTML
     if is_gateway_itself(row):
         return "gateway"
     if row.get("enc") == "multipart":

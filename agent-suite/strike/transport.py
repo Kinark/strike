@@ -20,31 +20,22 @@ Rate: one request clock per process for every transport on it — 3 rps by
 default, interactive calls ahead of background scans — and a 429 pauses the
 whole clock for its Retry-After (capped) before a read is retried.
 
-The write interlock: a request that writes (a non-GET REST call, a gateway
-document holding a mutation or subscription that selects more than
-__typename) leaves only inside `armed()` for exactly that method, path, body
-and file digests — armed by a confirm, consumed by the one send. No code path
-sends a write that was not previewed and confirmed: not the panel, not an
-agent, not a script holding a Transport.
-
 Every gateway answer is liveness-checked (livemode / wksp_ vs wksp_test_) and
 the result carries a liveness marker, so a tool result never silently reports
 a sandbox as production.
 
-A write is sent once. A 5xx or a timeout on a write does not say whether it
-landed, so it is never resent: the result (or the error) says so, and the
-caller reads the object before deciding to try again. Only a 401 or a login
-redirect (refused before processing) is sent again, with a fresh session.
+Reads and writes retry alike: a 429, a 5xx or a timeout is sent again, a
+401 or a login redirect once more with a fresh session.
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import random
 import re
 import socket
 import threading
 import time
-from contextlib import contextmanager
 from email.utils import parsedate_to_datetime
 import urllib.error
 import urllib.parse
@@ -66,20 +57,90 @@ GW_LIVE_RE = re.compile(r"wksp_(?!test_)[A-Za-z0-9]+")
 
 
 class TransportError(Exception):
-    """`unsure`: a write left and its fate is unknown (a timeout) — it may
-    have landed, so it must not be reported as "not sent"."""
-
-    def __init__(self, msg: str, status: int = 0, retryable: bool = False,
-                 unsure: bool = False):
+    def __init__(self, msg: str, status: int = 0, retryable: bool = False):
         super().__init__(msg)
         self.status = status
         self.retryable = retryable
-        self.unsure = unsure
+
+
+class Stopped(TransportError):
+    """The caller stopped waiting: no further attempt is made."""
+
+
+class Watch:
+    """One send as whoever waits for it may see it: which attempt it is on,
+    why the last one was repeated, whether anything left for Stripe yet.
+    `stop()` ends the waits between attempts and forbids the next one; an
+    attempt already on the wire runs to its answer or its timeout."""
+
+    def __init__(self):
+        self.since = time.time()
+        self.attempt = 0        # of the request now being sent, 1-based
+        self.of = MAX_ATTEMPTS
+        self.why = ""           # "no answer" | "busy" | "error": why it is being sent again
+        self.stage = 0          # requests that are not reads, begun so far
+        self.left = False       # one of those went on the wire
+        self._stop = threading.Event()
+
+    def stop(self) -> None:
+        self._stop.set()
+
+    @property
+    def stopped(self) -> bool:
+        return self._stop.is_set()
+
+    def describe(self) -> dict:
+        return {"attempt": self.attempt, "of": self.of, "why": self.why,
+                "stage": self.stage, "left": self.left, "stopped": self.stopped,
+                "seconds": int(time.time() - self.since)}
+
+
+_local = threading.local()
+
+
+@contextlib.contextmanager
+def watched(watch: Watch):
+    """Calls made by this thread inside the block report to `watch` and obey
+    its stop."""
+    before = getattr(_local, "watch", None)
+    _local.watch = watch
+    try:
+        yield watch
+    finally:
+        _local.watch = before
+
+
+def watching() -> Watch | None:
+    """The watch this thread's calls report to, if any."""
+    return getattr(_local, "watch", None)
+
+
+def _pause(seconds: float) -> None:
+    """The wait before another attempt: a stop ends it at once."""
+    w = getattr(_local, "watch", None)
+    if w is None:
+        time.sleep(seconds)
+    elif w._stop.wait(seconds):
+        raise Stopped("stopped before another attempt")
+
+
+def _begin(method: str, attempt: int, why: str) -> None:
+    """An attempt is about to go on the wire."""
+    w = getattr(_local, "watch", None)
+    if w is None:
+        return
+    if w.stopped:
+        raise Stopped("stopped before it was sent" if not w.left
+                      else "stopped before another attempt")
+    if method != "GET":
+        if attempt == 0:
+            w.stage += 1
+        w.attempt, w.why, w.left = attempt + 1, why, True
 
 
 class Refused(TransportError):
-    """Blocked by the suite's own safety rules (read-only mode, session-surface
-    quarantine, third-party route)."""
+    """A route or host this suite has no wire for (a Dashboard page, a
+    gateway operation with no document)."""
 
 
 class SessionExpired(TransportError):
@@ -200,8 +261,8 @@ def gql_operations(doc: str) -> list[tuple[str, str]] | None:
 
 def gql_writes(doc: str) -> bool:
     """True when a document could change something: it defines a mutation or
-    subscription that selects anything but __typename (the defused shape
-    selects nothing, so nothing resolves). Unparsable counts as a write."""
+    subscription that selects anything but __typename (one that selects
+    nothing resolves nothing). Unparsable counts as a write."""
     ops = gql_operations(doc)
     if ops is None:
         return True
@@ -209,26 +270,11 @@ def gql_writes(doc: str) -> bool:
                for kw, body in ops)
 
 
-def _unsure(files) -> str:
-    """What a caller is told when a write's fate is unknown."""
-    if files:
-        return ("sent once, not resent: the upload may have landed; check GET /v1/files "
-                "before trying again")
-    return ("sent once, not resent: it may have landed; read the object it edits "
-            "before trying again")
-
-
 def is_wire_write(method: str, cls: str, body) -> bool:
     if cls == "gateway":
         doc = body.get("query", "") if isinstance(body, dict) else ""
         return gql_writes(doc if isinstance(doc, str) else "")
     return method != "GET"
-
-
-def wire_key(method: str, path: str, body, files: dict | None = None) -> tuple:
-    """What a confirm arms: the exact method, path, body and file digests."""
-    stamps = tuple(sorted((k, u.sha256) for k, u in (files or {}).items()))
-    return (method, path, json.dumps(body, sort_keys=True, default=str), stamps)
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -282,7 +328,6 @@ class Transport:
         self.opener = urllib.request.build_opener(
             urllib.request.ProxyHandler({}), _NoRedirect())
         self._pacer = pacer(rate_rps) if rate_rps > 0 else None
-        self._arm = threading.local()
 
     # -- header recipes -----------------------------------------------------
 
@@ -303,6 +348,8 @@ class Transport:
             h["Stripe-Version"] = self.cfg["stripe_version_v1"]
             if cls != "v1":
                 h["x-stripe-manage-client-revision"] = self.client
+        elif cls == "other":    # a Dashboard page or its own API: the cookie and csrf
+            h["x-stripe-csrf-token"] = s.csrf
         else:  # gateway — the literal header; Bearer answers the sandbox
             h["Authorization"] = "STRIPE-V2-SIG"
             h["Session-Key"] = s.uk
@@ -312,26 +359,6 @@ class Transport:
             if opname:
                 h["X-Stripe-Graphql-Operation"] = opname
         return h
-
-    # -- the write interlock ----------------------------------------------------
-
-    @contextmanager
-    def armed(self, method: str, path: str, body, files: dict | None = None):
-        """Let exactly one write leave from this thread: the one whose method,
-        path, body and file digests are given here. Disarmed on exit, sent
-        or not."""
-        self._arm.key = wire_key(method, path, body, files)
-        try:
-            yield
-        finally:
-            self._arm.key = None
-
-    def _check_armed(self, method: str, path: str, body, files) -> None:
-        armed = getattr(self._arm, "key", None)
-        self._arm.key = None
-        if armed != wire_key(method, path, body, files):
-            raise Refused(f"{method} {path}: write interlock — this request was "
-                          "not previewed and confirmed")
 
     # -- one wire call --------------------------------------------------------
 
@@ -348,21 +375,15 @@ class Transport:
              files: dict[str, upload_mod.Upload] | None = None,
              headers: dict | None = None, background: bool = False) -> dict:
         """One Stripe call with the right auth for its transport, automatic
-        session refresh on 401, retry of a read on 5xx/timeout. Returns a
+        session refresh on 401, retry on 429/5xx/timeout. Returns a
         result dict: {status, ms, liveness, body} — the body parsed when JSON,
         the raw text otherwise. The session never appears in it.
 
         `host` sends to one of API_HOSTS instead of the Dashboard; `files`
         makes the body multipart (the fields of `body` plus one file part
-        each). A write (an upload too) is never resent on a 5xx or a timeout:
-        it may have landed, and a second send is a second charge, case or
-        file — the result carries `unsure` saying so. `headers` are laid over
-        the recipe (a route that answers only under a beta version);
-        `background` yields the clock to interactive callers. A write must be
-        armed (see `armed`); a 429 is retried for reads only."""
-        writes = is_wire_write(method, cls, body)
-        if writes:
-            self._check_armed(method, path, body, files)
+        each). Writes retry like reads. `headers` are laid over the recipe (a
+        route that answers only under a beta version); `background` yields
+        the clock to interactive callers."""
         base = BASE
         if host and host != BASE.removeprefix("https://"):
             if host not in API_HOSTS:
@@ -381,16 +402,15 @@ class Transport:
             else:
                 data = json.dumps(body).encode()
                 ctype = "application/json"
-        # a write that answered 5xx or timed out may have landed: never resend
-        resend_ok = not writes
-
         refreshed: sess_mod.Session | None = None
         last_err: TransportError | None = None
+        why = ""
         for attempt in range(MAX_ATTEMPTS):
             if self._pacer:
                 self._pacer.wait(background)
             # a new user's first call opens the login wall too (session.py)
             s = refreshed or self.mgr.current(wall=True)
+            _begin(method, attempt, why)
             # the credential fields come from the session of this attempt
             hdrs = self._headers(cls, s, opname)
             if headers:
@@ -424,30 +444,60 @@ class Transport:
                     self._log(f"429 on {method} {path} — pausing {wait:.1f}s")
                     if self._pacer:
                         self._pacer.pause(wait)
-                    # a 429 was refused before it was processed, but a write is
-                    # still never resent here: the confirm that armed it is spent
-                    if not writes and attempt < MAX_ATTEMPTS - 1:
+                    if attempt < MAX_ATTEMPTS - 1:
+                        why = "busy"
                         if not self._pacer:
-                            time.sleep(wait)
+                            _pause(wait)
                         continue
                     return self._result(status, raw, t0, cls == "gateway")
-                if 500 <= status < 600 and resend_ok and attempt < MAX_ATTEMPTS - 1:
-                    time.sleep(1.5 * (attempt + 1))
+                if 500 <= status < 600 and attempt < MAX_ATTEMPTS - 1:
+                    why = "error"
+                    _pause(1.5 * (attempt + 1))
                     continue
-                out = self._result(status, raw, t0, cls == "gateway")
-                if writes and status >= 500:
-                    out["unsure"] = (f"{method} {path} answered {status} — " + _unsure(files))
-                return out
+                return self._result(status, raw, t0, cls == "gateway")
             except (urllib.error.URLError, socket.timeout, TimeoutError) as e:
                 last_err = TransportError(
-                    f"{method} {path} unreachable: {getattr(e, 'reason', e)}"
-                    + ("" if resend_ok else " — " + _unsure(files)),
-                    retryable=resend_ok, unsure=writes)
-                if resend_ok and attempt < MAX_ATTEMPTS - 1:
-                    time.sleep(1.5 * (attempt + 1))
+                    f"{method} {path} unreachable: {getattr(e, 'reason', e)}")
+                if attempt < MAX_ATTEMPTS - 1:
+                    why = "no answer"
+                    _pause(1.5 * (attempt + 1))
                     continue
                 raise last_err
         raise last_err or TransportError("unreachable")
+
+    def outside(self, method: str, url: str, body: dict | None = None) -> dict:
+        """A third-party host: sent plainly, no cookie, key or csrf (those go
+        to Stripe only). Retried like any call."""
+        data = urllib.parse.urlencode(body, doseq=True).encode() if body else None
+        hdrs = {"User-Agent": UA, "Accept": "application/json"}
+        if data:
+            hdrs["Content-Type"] = "application/x-www-form-urlencoded"
+        last: Exception | None = None
+        why = ""
+        for attempt in range(MAX_ATTEMPTS):
+            _begin(method, attempt, why)
+            t0 = time.monotonic()
+            try:
+                req = urllib.request.Request(url, data=data, method=method, headers=hdrs)
+                with self.opener.open(req, timeout=TIMEOUT) as r:
+                    return self._result(r.status, r.read(), t0, False)
+            except urllib.error.HTTPError as e:
+                try:
+                    raw = e.read()
+                finally:
+                    e.close()
+                if (e.code == 429 or 500 <= e.code < 600) and attempt < MAX_ATTEMPTS - 1:
+                    why = "busy" if e.code == 429 else "error"
+                    _pause(1.5 * (attempt + 1))
+                    continue
+                return self._result(e.code, raw, t0, False)
+            except (urllib.error.URLError, socket.timeout, TimeoutError) as e:
+                last = e
+                if attempt < MAX_ATTEMPTS - 1:
+                    why = "no answer"
+                    _pause(1.5 * (attempt + 1))
+                    continue
+        raise TransportError(f"{method} {url} unreachable: {getattr(last, 'reason', last)}")
 
     # -- helpers ---------------------------------------------------------------
 

@@ -13,7 +13,8 @@ docs portal has its own system and does not share these tokens.
 - **The feel**: a working file on a desk, with paper, ink and carbon copies. It should
   be calm and exact, dense like a workbench, and never alarming without a cause.
 - **Vocabulary**: standing, asks, exhibit, docket, carbon copy, receipt, register,
-  atlas. Use these words in the interface and the code.
+  atlas. Use these words in the code and under the hood. The plain pages use the
+  owner's words instead (see "The plain pages").
 
 ## Color (oklch, one hue per family; surfaces shift only lightness)
 
@@ -56,7 +57,8 @@ docs portal has its own system and does not share these tokens.
   at least 24 px (WCAG 2.5.8).
 - **Depth**: rules only (`--rule` 10%, `--rule-strong` 18%, `--rule-ink` 55% of
   ink). One shadow, `--lift`, is for overlays only (dialog, palette, drawer).
-- **Radius**: 3 for stamps, 4 for controls, 6 for panels, 10 for dialogs.
+- **Radius**: 3 for stamps, 4 for controls, 6 for panels, 10 for dialogs, 14 for a
+  chat bubble (`--r-bubble`).
 - **Motion**: `--ease` `cubic-bezier(0.23, 1, 0.32, 1)` at 120, 180 or 240 ms,
   transform and opacity only, with `prefers-reduced-motion` honored.
   - The palette and shortcuts get no animation.
@@ -69,8 +71,7 @@ docs portal has its own system and does not share these tokens.
 
 - **Stamps**: uppercase, 600, 10.5 px, 18 px high, 5 px padding. A strong stamp gets
   a border plus an offset outline (a double rule). Examples: RESTRICTED, PAST DUE,
-  SENT, UPLOADED, NOT SENT, UNSURE, LIVE, SANDBOX, VERIFIED MUTATION, WRITES ON,
-  READ-ONLY.
+  SENT, UPLOADED, NOT SENT, FAILED, LIVE, SANDBOX, VERIFIED MUTATION.
   - In a `.note`, a stamp is placed with `justify-self: start`; it must never stretch.
 - **Exhibits**: every finding cites its route and the JSON path it came from. The
   citation opens the answer's tree at that path, highlighted. "and N other answers"
@@ -94,15 +95,108 @@ docs portal has its own system and does not share these tokens.
   `--rule-strong` border. A select is drawn (`appearance: none`, a two-gradient
   chevron in `--graphite`), because WebKit's native select ignores `min-height`.
 - **Review dialog**: native `<dialog>` (it traps and restores focus for free), 10 px
-  radius, `--lift`, a sticky foot. The confirm is a checkbox, or the target's id
-  typed for a delete or a verified mutation. After the send the dialog is retitled
-  (Sent once, Uploaded once, Refused by Stripe, Not sent, Sent once, outcome
-  unknown).
+  radius, `--lift`, a sticky foot. It opens on the receipt: the change is sent by the
+  button that opened it, with no confirm step. The dialog is titled
+  (Sent, Uploaded, Refused by Stripe, Not sent, Failed, Stopped, and for a repeat
+  You just sent this, It may have arrived, Already on its way).
+- **A send, watched** (`.sending`, in the dialog's waiting line or a reply box's status
+  line): one sentence, then after 2.5 s the seconds in tabular graphite (hidden from
+  screen readers, which hear the sentence only when it changes) and a quiet "Stop
+  waiting". A repeat replaces it with the engine's sentence in ink on its own line and
+  two buttons: "Leave it" (primary, focused) and "Send it again" (quiet). The dialog's
+  travelling rule is hidden while the question is open: nothing is on its way.
 - **Docket entry**: a mark, a serif title, then label/value lines (Why, Next,
   Exhibit) at 11 px uppercase graphite labels; a repeated cause collapses to "Same
   cause and next step as above".
 - **Upload drop zone**: a dashed `--rule-ink` border on sunk paper, 72 px min
   height. It turns carbon on hover or drag-over and solid once a file is picked.
+
+## The plain pages (2026-12-16): the file's cover memo
+
+The panel now leads with four pages for an owner who does not know what an API is,
+in the order a newcomer takes them: Overview, Your information, Support cases, Formal
+complaint. A title is a short name (a page, a section, a tile); the sentence that
+explains it goes under it. They use the same paper, ink and stamps. What changes is the reader: stressed, not technical, and
+reading rather than scanning.
+
+- **Type**: body at `--t-read` (16 px, line-height 1.55) at the reading measure.
+  Titles stay serif. Mono does not appear: no route, id or status code is
+  shown on a plain page. The index's four plain entries are 15 px, 500, 38 px high;
+  everything raw sits under a closed "Under the hood".
+- **Words**: what the account's answers show and what that does to the owner, with
+  the numbers. Never a claim about why, and never "the record": the owner reads what
+  to do and the fact that makes it the thing to do. Findings and their stamps (MONEY
+  HELD, NOT YOURS TO DO, THEIR DATE, LOOP…) live under the hood; a plain page shows
+  only a case's stamps and WRITE IN THIS ONE.
+- **The waiting strip** (signature): one support case as two lanes over time, 20 px
+  each, with a 52 px label column. Your messages are 9 px ink dots; Stripe's replies
+  are carbon dots when it answered or asked, hollow graphite rings when it only said
+  it is reviewing, and an 11 px stamp-red cross where it closed the case. A
+  stamp-wash band at the end is how long your last message has waited. Positions are
+  one scalar (percent of the case's span), set through CSSOM.
+- **One screen, summary first** (2026-12-17): a list is tiles or rows. A tile is a
+  summary that links to the thing's own page (a step, a case) or picks what is shown
+  under the list (a door); a row is a fold whose summary is the thing's title and
+  whose body is the detail. Rows of one list share a `name`, so one is open at a
+  time. A page says each sentence once: no
+  kicker that repeats the crumb, no lede that repeats the headline, no counter strip
+  that repeats the title or a section's count. Small print (where a value was read,
+  who the complaint is addressed to) sits under what it qualifies, not above it; a
+  value's "source" link shows on hover where a pointer can hover.
+- **Row fold** (`.fold--row`): full width, 44 px or more, 12 px graphite chevron
+  (ink when open), hover `--paper-shade`, a rule between rows; the body is indented
+  to the title.
+- **Split** (`.split`): two equal columns when the page's content box is 960 px or
+  more (a container query on `.page`): the complaint beside where to go next. One
+  column below that.
+- **Tile** (`.tile`): raised paper, a 1 px rule-strong border, 6 px radius, 16 px
+  padding; the whole tile is the link (border to rule-ink on hover). Top to bottom: a
+  22 px numbered ring (a note-green tick when done) and a 15 px/600 title, a pencil 13 px caption
+  that explains the tile to someone who has read nothing else, and a carbon
+  13 px link that names where it goes ("Answer them →"). Two columns from 520 px of
+  content; the steps in one row from 960 px, cases in three. No big figure: a number lives in the caption's sentence.
+- **Case tile**: the subject in serif 17 px, its age, its stamps, and the waiting
+  strip at the foot, hidden from screen readers (the case's page says it in words)
+  and, below 520 px, from sight: a phone shows the strip on the case's page.
+- **Chat** (`.msgs`, a case's messages): bubbles at most 82% of a 820 px column
+  (92% below 640 px). Stripe's on the left on raised paper with a rule-strong border,
+  yours on the right on carbon wash with no border; corners `--r-bubble` (14 px) with
+  the tail corner at `--r-stamp`. A holding reply is a dashed amber, transparent
+  bubble (hollow, as on the strip). The sender and date sit above the bubble in 12 px
+  graphite; a close or reopen is a centred dated line between two rules (a close in
+  stamp red). A message sent from here that Stripe's copy does not show yet is
+  a dashed carbon, transparent bubble on the right, and its line above says so in
+  words; a ` ¶ ` in a message starts a new paragraph. The reply box comes after
+  the thread.
+- **Reply box** (`.reply`, every read case): the draft box with "Send in this case"
+  as the primary button (send icon) and Copy as the quiet one, then one status line
+  (`.send__says`, 13 px pencil; stamp red at 500 when Stripe refused), then where
+  the message goes. After a send the box is emptied and focus lands on the status
+  line. While a sent message is pending the box stays empty at 4 rows.
+- **Tile tabs** (`.tabs--tiles`): tiles that pick what is shown under them (the
+  bodies to go to after the complaint). The selected one has an inset 1 px ink ring.
+  Arrow keys (all four), Home and End move between them.
+- **Send card** (`.send`): raised paper, a rule-strong border, 6 px radius, 16 px
+  padding, at most 860 px wide; a pencil lead, the reply box (or, for the complaint, the draft and where to
+  paste it). One per
+  page. Below 520 px the draft is 10 em high (it scrolls).
+- **Tabs**: a segmented control on sunk paper (3 px inset, 1 px rule); the selected
+  tab is raised paper with a rule-strong ring. Arrow keys, Home and End move between
+  tabs.
+- **Check-up item**: a 12 px state mark (filled stamp red: to fix; amber ring: worth a
+  look; note green with a tick: in order), the title at 16 px/600, and the places that
+  hold the fact as a two-column list on sunk paper, each with a small "source" link.
+- **Fixer**: raised paper, 16 px padding, 40 px inputs, chips (32 px, 16 px radius) for
+  "Make them all say", one primary button per request. A request for a document
+  is the same card with a file box in place of the inputs and "Send the document"
+  as its button. A field the map does not list is an ordinary input; one 13 px
+  note under the fields says Stripe may refuse it.
+- **Draft box**: an editable textarea on sunk paper with Copy (primary) and Save as a
+  file (quiet). Where the page can send the text itself, the send button is the
+  primary one and Copy is quiet.
+- **Fold**: a carbon text summary with a 12 px chevron; the body is built when first
+  opened. An opened row whose summary ends up under the bar is scrolled back into
+  view.
 
 ## Checks this system passed (2026-12-16)
 

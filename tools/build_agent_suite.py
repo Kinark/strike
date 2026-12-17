@@ -93,7 +93,7 @@ WRITE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 WRITE_KINDS = ("Write", "Delete")
 WRITE_KIND_PREFIXES = ("GraphQL mutation", "GraphQL subscription")
 # Session-surface routes (the rule and its history live in build_portal):
-# quarantined by the server, warned about by the portal.
+# callable, skipped by scans, warned about by the portal.
 SESS_RE = bp.SESS_RE
 
 

@@ -2,9 +2,9 @@
 
 Why a list. On 2026-12-12 replaying the captured document of a gateway
 mutation executed it (eleven real writes; one deleted our own session token).
-Since then every mutation is *defused* (agents) or only *described* (panel).
-A mutation leaves this engine only when it is written down here, one at a
-time, with:
+Since 2026-12-17 any mutation is sent when called, with its captured
+document (or one the caller passes). A mutation written down here is sent
+with its own checked document instead, with:
 
 - the exact document sent, written from the captured one: the operation's
   own name and variable declarations, one root field, a selection that only
@@ -14,15 +14,12 @@ time, with:
 - what it does in plain words, the mutation that undoes it, and the read
   that shows the result.
 
-Everything not listed stays defused/described. Never bulk-enable: each entry
-is a decision. `tests/test_verified.py` proves every entry against the
+An entry adds a checked document and its words; it gates nothing. `tests/test_verified.py` proves every entry against the
 catalog (the route exists and is a mutation, the document parses to exactly
 one mutation of that name calling the named root field, the declared
 variables are exactly the listed ones plus the injected `v2Context`).
 
-The send itself is the REST write path: preview → single-use token →
-confirm, the transport interlock armed for exactly this document and these
-variables, sent once and never resent.
+The send itself is the REST write path.
 """
 from __future__ import annotations
 

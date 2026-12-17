@@ -30,6 +30,7 @@ from strike import nav as nav_mod
 from strike import semantic as sem_mod
 from strike import shape
 from strike import tools as tools_mod
+from strike import verified as vf_mod
 from strike import transport as tr_mod
 import nav_queries as nq
 
@@ -76,11 +77,6 @@ class _Wire:
         return {"status": self.status, "ms": 3,
                 "liveness": tr_mod.liveness(body_out), "json": body_out}
 
-    @contextlib.contextmanager
-    def armed(self, method, path, body, files=None):
-        self.armings = getattr(self, "armings", []) + [(method, path, body)]
-        yield
-
     def writes(self):
         return [c for c in self.calls if c["method"] != "GET"]
 
@@ -101,10 +97,9 @@ def tearDownModule():
     CAT.close()
 
 
-def _tools(tmp: str, allow_writes=False, wire=None) -> tuple[tools_mod.Tools, _Wire]:
+def _tools(tmp: str, wire=None) -> tuple[tools_mod.Tools, _Wire]:
     wire = wire or _Wire()
-    cfg = {"account_id": "acct_TEST", "allow_writes": allow_writes,
-           "session": {"dir": tmp}, "stripe_version_v1": "2025-06-30.basil",
+    cfg = {"account_id": "acct_TEST", "session": {"dir": tmp}, "stripe_version_v1": "2025-06-30.basil",
            "stripe_version_gateway": "2026-12-02-19.internal"}
     t = tools_mod.Tools(cfg=cfg, transport=wire,
                         memory_path=os.path.join(tmp, "memory.json"),
@@ -266,16 +261,6 @@ class TestStore(unittest.TestCase):
         with self.assertRaises(mem_mod.MemoryError_):
             self.s.get("r1")
 
-    def test_preview_is_single_use_and_expires(self):
-        self.assertFalse(self.s.preview_take("abc"))
-        self.s.preview_put("abc")
-        self.assertTrue(self.s.preview_take("abc"))
-        self.assertFalse(self.s.preview_take("abc"))
-        self.s.preview_put("old")
-        idx = json.loads(self.s.index_path.read_text())
-        idx["previews"]["old"] = int(time.time()) - mem_mod.PREVIEW_TTL_S - 1
-        self.s.index_path.write_text(json.dumps(idx))
-        self.assertFalse(self.s.preview_take("old"))
 
 
 class TestNavIndex(unittest.TestCase):
@@ -424,13 +409,12 @@ class TestPlaces(unittest.TestCase):
         self.assertIn('"compartment_ids": …', text)
         self.assertNotIn("v2Context\": …", text)            # injected, not asked for
         mut = next(r for r in CAT.rows if r["t"] == "gateway" and r["w"] and r["gwop"])
-        self.assertIn("defused", NAV.card(mut["id"]))
+        self.assertIn("sends the captured mutation", NAV.card(mut["id"]))
 
-    def test_uncallable_routes_say_so(self):
-        sess = next(r for r in CAT.rows if r["sess"])
-        self.assertIn("never: session surface", NAV.card(sess["id"]))
-        tp = next(r for r in CAT.rows if r["tp"])
-        self.assertIn("never: third-party", NAV.card(tp["id"]))
+    def test_session_and_third_party_routes_are_callable(self):
+        for row in (next(r for r in CAT.rows if r["sess"] and r["t"] == "ajax"),
+                    next(r for r in CAT.rows if r["tp"])):
+            self.assertIn(f'call "{row["id"]}"', NAV.card(row["id"]))
 
     def test_sections(self):
         self.assertIn("req", NAV.card("POST /v1/refunds", more="params") + "req")
@@ -626,70 +610,41 @@ class TestTools(unittest.TestCase):
         self.assertIn("400", out.splitlines()[0])
         self.assertIn('more="params"', out)
 
-    def test_read_only_refuses_writes(self):
+    def test_a_write_is_sent_when_called(self):
         t, w = _tools(self.tmp)
-        for kw in ({}, {"dry_run": True}, {"confirm": True}):
-            with self.assertRaises(cb_mod.Refused):
-                t.call("POST /v1/payouts", {"amount": 1}, **kw)
-        self.assertEqual(w.calls, [])
-
-    def test_confirm_needs_the_preview_that_was_shown(self):
-        t, w = _tools(self.tmp, allow_writes=True)
-        with self.assertRaises(cb_mod.Refused):                  # never previewed
-            t.call("POST /v1/payouts", {"amount": 1}, confirm=True)
         pre = t.call("POST /v1/payouts", {"amount": 1}, dry_run=True)
         self.assertIn("PREVIEW (not sent)", pre)
         self.assertIn('amount = "1"', pre)   # a form body decoded, one field a line
-        with self.assertRaises(cb_mod.Refused):                  # different arguments
-            t.call("POST /v1/payouts", {"amount": 2}, confirm=True)
-        self.assertEqual(w.writes(), [])                         # a preview only reads
-        t.call("POST /v1/payouts", {"amount": 1}, confirm=True)
+        self.assertEqual(w.writes(), [])                         # dry_run only reads
+        t.call("POST /v1/payouts", {"amount": 1})
         self.assertEqual([c["method"] for c in w.writes()], ["POST"])
-        self.assertEqual(w.armings, [("POST", "/v1/payouts", {"amount": "1"})])
-        with self.assertRaises(cb_mod.Refused):                  # a preview is single-use
-            t.call("POST /v1/payouts", {"amount": 1}, confirm=True)
-        self.assertEqual(len(w.writes()), 1)
+        self.assertEqual(w.writes()[0]["body"], {"amount": "1"})
 
-    def test_an_agent_write_sends_only_what_differs(self):
+    def test_an_agent_write_sends_every_value(self):
         live = {"id": "acct_TEST", "object": "account", "livemode": True,
                 "business_profile": {"url": "https://old.example", "name": "Same"}}
         w = _Wire(body=live)
-        t, _ = _tools(self.tmp, allow_writes=True, wire=w)
+        t, _ = _tools(self.tmp, wire=w)
         args = {"business_profile": {"url": "https://new.example", "name": "Same"}}
         pre = t.call("POST /v1/account", args, dry_run=True)
         self.assertIn('change   business_profile[url]: "https://old.example" → '
                       '"https://new.example"', pre)
-        self.assertIn("already live, not sent: business_profile[name]", pre)
+        self.assertIn("already live: business_profile[name]", pre)
         self.assertIn("compared with GET /v1/account read just now (200)", pre)
-        t.call("POST /v1/account", args, confirm=True)
+        t.call("POST /v1/account", args)
         (sent,) = w.writes()
-        self.assertEqual(sent["body"], {"business_profile[url]": "https://new.example"})
+        self.assertEqual(sent["body"], {"business_profile[url]": "https://new.example",
+                                        "business_profile[name]": "Same"})
 
-    def test_a_live_change_after_the_preview_is_refused(self):
-        live = {"id": "acct_TEST", "object": "account", "livemode": True,
-                "business_profile": {"url": "https://old.example", "name": "A"}}
-        w = _Wire(body=live)
-        t, _ = _tools(self.tmp, allow_writes=True, wire=w)
-        args = {"business_profile[url]": "https://new.example", "business_profile[name]": "B"}
-        t.call("POST /v1/account", args, dry_run=True)
-        live["business_profile"]["name"] = "B"                   # someone else set it
-        with self.assertRaises(cb_mod.Refused) as cm:
-            t.call("POST /v1/account", args, confirm=True)
-        self.assertIn("no longer the one the preview showed", str(cm.exception))
-        self.assertEqual(w.writes(), [])
-        self.assertEqual(t.engine._pending, {})                  # nothing left confirmable
-
-    def test_nothing_to_send_is_said_not_stored(self):
+    def test_a_value_already_live_is_said_and_sent(self):
         live = {"id": "acct_TEST", "object": "account", "livemode": True,
                 "business_profile": {"url": "https://same.example"}}
-        t, w = _tools(self.tmp, allow_writes=True, wire=_Wire(body=live))
+        t, w = _tools(self.tmp, wire=_Wire(body=live))
         pre = t.call("POST /v1/account", {"business_profile[url]": "https://same.example"},
                      dry_run=True)
-        self.assertIn("nothing to send", pre)
-        with self.assertRaises(cb_mod.Refused):
-            t.call("POST /v1/account", {"business_profile[url]": "https://same.example"},
-                   confirm=True)
-        self.assertEqual(w.writes(), [])
+        self.assertIn("already live: business_profile[url]", pre)
+        t.call("POST /v1/account", {"business_profile[url]": "https://same.example"})
+        self.assertEqual(len(w.writes()), 1)
 
     def test_reads_carry_the_routes_own_headers(self):
         t, w = _tools(self.tmp)
@@ -698,51 +653,43 @@ class TestTools(unittest.TestCase):
                          "2025-06-30.basil;account_status_banner_beta=v1")
         self.assertTrue(t.engine.entries)                        # the engine saw the read
 
-    def test_upload_confirm_must_match_the_previewed_bytes(self):
-        t, w = _tools(self.tmp, allow_writes=True)
+    def test_an_upload_goes_to_the_files_host_and_its_bytes_are_never_kept(self):
+        t, w = _tools(self.tmp)
         f = os.path.join(self.tmp, "proof.pdf")
         with open(f, "wb") as fh:
-            fh.write(b"%PDF-1.4 the previewed bytes")
+            fh.write(b"%PDF-1.4 the uploaded bytes")
         args = {"purpose": "account_requirement"}
         pre = t.call("POST /v1/files", args, files={"file": f}, dry_run=True)
         self.assertIn("POST https://files.stripe.com/v1/files", pre)
         self.assertIn("sha256", pre)
-        self.assertNotIn("previewed bytes", pre)
-        with open(f, "ab") as fh:
-            fh.write(b" and an edit")
-        with self.assertRaises(cb_mod.Refused) as cm:            # not what was shown
-            t.call("POST /v1/files", args, files={"file": f}, confirm=True)
-        self.assertIn("bytes changed", str(cm.exception))
+        self.assertNotIn("uploaded bytes", pre)
         self.assertEqual(w.calls, [])
-        t.call("POST /v1/files", args, files={"file": f}, dry_run=True)
-        out = t.call("POST /v1/files", args, files={"file": f}, confirm=True)
+        out = t.call("POST /v1/files", args, files={"file": f})
         self.assertTrue(out.startswith("r1 · POST /v1/files · 200"))
         (c,) = w.calls                                           # no twin read for an upload
         self.assertEqual((c["host"], list(c["files"])), ("files.stripe.com", ["file"]))
-        for d, _dirs, names in os.walk(self.tmp):               # the bytes are never kept
+        for d, _dirs, names in os.walk(self.tmp):
             for n in names:
                 if n != "proof.pdf":
                     with open(os.path.join(d, n), "rb") as fh:
-                        self.assertNotIn(b"previewed bytes", fh.read(), n)
+                        self.assertNotIn(b"uploaded bytes", fh.read(), n)
 
-    def test_quarantine_and_third_party_still_refused(self):
-        t, w = _tools(self.tmp, allow_writes=True)
-        for rid in (next(r["id"] for r in CAT.rows if r["sess"]),
+    def test_session_and_third_party_dry_runs_send_nothing(self):
+        t, w = _tools(self.tmp)
+        for rid in (next(r["id"] for r in CAT.rows if r["sess"] and r["t"] == "ajax"),
                     next(r["id"] for r in CAT.rows if r["tp"])):
-            with self.assertRaises(tr_mod.Refused):
-                t.call(rid, dry_run=True)
+            self.assertIn("PREVIEW (not sent)", t.call(rid, dry_run=True))
         self.assertEqual(w.calls, [])
 
-    def test_mutation_is_defused_and_says_so(self):
-        t, w = _tools(self.tmp, allow_writes=True)
-        mut = next(r for r in CAT.rows if r["t"] == "gateway" and r["w"] and r["gwop"])
+    def test_a_mutation_sends_its_captured_document(self):
+        t, w = _tools(self.tmp)
+        mut = next(r for r in CAT.rows if r["t"] == "gateway" and r["w"] and r["gwop"]
+                   and not vf_mod.of(r["id"]))
         pre = t.call(mut["gwop"], dry_run=True)
-        self.assertIn("document: defused", pre)
-        out = t.call(mut["gwop"], confirm=True)
-        self.assertIn("nothing executed", out)
-        self.assertTrue(w.calls[0]["body"]["query"].rstrip().endswith("{ __typename }"))
-        with self.assertRaises(tr_mod.Refused):
-            t.call(mut["gwop"], document="mutation X { boom }", dry_run=True)
+        self.assertIn("document: captured", pre)
+        self.assertEqual(w.calls, [])
+        t.call(mut["gwop"])
+        self.assertTrue(w.calls[0]["body"]["query"].lstrip().startswith("mutation"))
 
     def test_keep_notes_and_pins(self):
         t, w = _tools(self.tmp)
@@ -775,10 +722,10 @@ class TestTools(unittest.TestCase):
         t.call("GET /v1/balance")
         self.assertIn("r1 GET /v1/balance · 200 live", t.look("recent"))
         self.assertIn("RECENT — r1 GET /v1/balance 200 live", t.look(""))
-        self.assertIn("writes: off", t.look(""))
+        self.assertIn("writes: sent when called", t.look(""))
 
     def test_no_secret_in_any_output(self):
-        t, _ = _tools(self.tmp, allow_writes=True)
+        t, _ = _tools(self.tmp)
         outs = [t.look(""), t.find("payouts"), t.look("GET /v1/payouts"),
                 t.call("GET /v1/payouts", dry_run=True), t.call("GET /v1/payouts"),
                 t.call("POST /v1/payouts", {"amount": 1}, dry_run=True),
@@ -794,7 +741,6 @@ class TestTools(unittest.TestCase):
         class Mgr:
             def status(self):
                 return {"config": "ok", "account_id": "acct_TEST", "browser": "firefox",
-                        "allow_writes": False,
                         "session": {"email": "you@example.com", "user_id": "usr_x",
                                     "account_id": "acct_TEST",
                                     "fetched_at": "2026-12-12T10:00:00Z", "age_s": 7200.0}}
@@ -806,7 +752,7 @@ class TestTools(unittest.TestCase):
         t.mgr = Mgr()
         out = t.session()
         self.assertIn("session — you@example.com (usr_x) · fetched 2026-12-12T10:00:00Z · 2h ago", out)
-        self.assertIn("writes    off (read-only)", out)
+        self.assertIn("writes    sent when called", out)
         self.assertNotIn("{", out)
         self.assertTrue(t.session("refresh").startswith("refreshed"))
         with self.assertRaises(tools_mod.Tools.ERRORS):

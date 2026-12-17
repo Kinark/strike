@@ -1,6 +1,7 @@
-// standing.js — the file's front page: where the account stands, in one
-// sentence composed from facts, then the docket of what needs the owner,
-// each finding with its exhibit (the read and the place in it).
+// docket.js — under the hood: where the account stands in Stripe's own words,
+// then the docket: every finding in every answer read, each with its exhibit
+// (the read and the place in it). The plain pages are built from the same
+// answers; this one shows them raw.
 
 import { h, mount, icon } from '../dom.js';
 import { get, isAbort } from '../api.js';
@@ -14,8 +15,6 @@ import { stamp, mark, exhibit, note, waiting, empty, section, button, docketLine
 /** @typedef {import('../types.js').Attention} Attention */
 /** @typedef {import('../types.js').AttentionRow} AttentionRow */
 /** @typedef {import('../types.js').Standing} Standing */
-
-let autoStarted = false;
 
 /** @param {Standing} sb */
 function wordTone(sb) {
@@ -158,8 +157,8 @@ function docket(att) {
 
 /** @param {Ctx} ctx */
 export function render(ctx) {
-  ctx.crumbs([{ text: 'Standing' }]);
-  ctx.title('Standing');
+  ctx.crumbs([{ text: 'Under the hood' }, { text: 'All findings' }]);
+  ctx.title('All findings');
   const top = h('div', { class: 'standing' });
   const dock = h('div', { class: 'docket-wrap' });
   mount(ctx.page, top, dock);
@@ -173,12 +172,8 @@ export function render(ctx) {
     const sb = st.standing;
     const now = Date.now();
     const s = st.scan;
-    if (!st.nodes && !s.running && !s.finished && !autoStarted) {
-      autoStarted = true;
-      ctx.scan('essentials');
-    }
     const readAt = sb.at ? Math.max(0, ...Object.values(sb.at)) : 0;
-    const kicker = ['Standing',
+    const kicker = ['All findings',
       st.nodes ? `from ${plural(st.nodes, 'answer')}` : '',
       readAt ? `facts read ${fmtAge(readAt, now)}` : ''].filter(Boolean).join(' · ');
     const unread = !Object.values(sb.read).some(Boolean);
@@ -193,7 +188,7 @@ export function render(ctx) {
         sb.disabledReason ? h('p', { class: 'standing__reason' }, 'Stripe’s reason: ', h('code', null, sb.disabledReason)) : null),
       unread
         ? (s.running
-          ? note('carbon', `Reading the essentials: ${s.done} of ${s.total}. This first read is the only one the panel starts by itself; after it, nothing is read until you ask.`)
+          ? note('carbon', `Reading: ${s.done} of ${s.total}.`)
           : empty('Start with the essentials.', 'The panel reads only when you ask. The essentials are 96 reads across the twelve branches of the file, about half a minute.',
             button({ variant: 'primary', icon: 'refresh', label: 'Read the essentials', onclick: () => ctx.scan('essentials') })))
         : [factLine(sb, now), stripeSays(sb, now)],

@@ -336,6 +336,17 @@ input[type='checkbox'] { width: 16px; height: 16px; margin: 0; accent-color: var
   color: var(--graphite);
   font-size: var(--t-sm);
 }
+.waiting__says { flex: 1; min-width: 0; }
+.waiting__says:focus-visible { outline: 2px solid color-mix(in oklch, var(--carbon) 40%, transparent); outline-offset: 2px; }
+/* a send, watched: what it is doing, the seconds, and a way to stop waiting */
+.sending { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s3); max-width: 100%; }
+.sending__text { min-width: 0; }
+.sending__clock { color: var(--graphite); font-variant-numeric: tabular-nums; }
+.sending__clock:empty { display: none; }
+.sending__acts { display: inline-flex; flex-wrap: wrap; gap: var(--s2); }
+.sending--ask .sending__text { flex-basis: 100%; color: var(--ink); }
+/* nothing is on its way while the question is open */
+.waiting:has(.sending--ask) .waiting__rule { display: none; }
 .waiting__rule {
   position: relative;
   width: 48px; height: 2px;
@@ -735,9 +746,6 @@ input[type='checkbox'] { width: 16px; height: 16px; margin: 0; accent-color: var
   border-top: 1px solid var(--rule);
   background: var(--paper-raised);
 }
-.review__confirm { display: grid; gap: var(--s2); max-width: 420px; }
-.review__confirm--check { display: flex; align-items: flex-start; gap: var(--s2); max-width: none; }
-.review__confirm--check input { margin-top: 2px; }
 .review__btns { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--s2); }
 
 .diff { width: 100%; border-collapse: collapse; font-size: var(--t-sm); }

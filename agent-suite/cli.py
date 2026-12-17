@@ -17,12 +17,10 @@ gates, same session handling, same text.
     python3 -I agent-suite/cli.py session forget     # drop the login strike learned
 
 The raw-JSON commands stay for scripts: search, ask, get, groups, schema,
-status, fetch-session, and `call --json` (reads and previews only: a write
-is sent by the verb, which previews it against the live object and confirms
-exactly that).
+status, fetch-session, and `call --json`.
 
-Read-only by default; writes need config opt-in, then --dry-run (the preview),
-then --confirm with the same arguments. Exit 0 ok, 1 failure, 2 usage.
+A write is sent on the call, once; --dry-run only shows it. Exit 0 ok, 1
+failure, 2 usage.
 """
 from __future__ import annotations
 
@@ -134,7 +132,6 @@ def _main(ap: argparse.ArgumentParser) -> int:
                    help="a multipart file part (POST /v1/files: --file file=/abs/doc.pdf)")
     r.add_argument("--document")
     r.add_argument("--dry-run", action="store_true")
-    r.add_argument("--confirm", action="store_true")
     r.add_argument("--pick", metavar="PATH")
     r.add_argument("--budget", type=int)
     r.add_argument("--pages", type=int, metavar="N",
@@ -217,14 +214,9 @@ def _main(ap: argparse.ArgumentParser) -> int:
             out = _cli_schema(cat, a.field)
         elif a.cmd == "call":
             assert builder is not None
-            if a.confirm and not a.dry_run:
-                raise cb_mod.Refused("call --json does not send writes: drop --json — "
-                                     "the verb previews against the live object and "
-                                     "confirms exactly that")
             out = builder.build(a.route, args=_kv(a.arg),
                                 variables=_kv(a.var), document=a.document,
-                                dry_run=a.dry_run, confirm=a.confirm,
-                                files=_files(a.file))
+                                dry_run=a.dry_run, files=_files(a.file))
         else:
             raise Usage(f"unknown command {a.cmd}")
     except (tr_mod.Refused,) + tools_mod.Tools.ERRORS as e:
@@ -279,7 +271,7 @@ def _verbs(a) -> int:
             out = t.look(a.at, a.more, a.grep, a.limit, a.offset, a.budget)
         elif a.cmd == "call":
             out = t.call(a.route, args=_kv(a.arg), variables=_kv(a.var) or None,
-                         document=a.document, dry_run=a.dry_run, confirm=a.confirm,
+                         document=a.document, dry_run=a.dry_run,
                          pick=a.pick, budget=a.budget, files=_files(a.file),
                          pages=a.pages, each=_each(a.each),
                          progress=_progress if sys.stderr.isatty() else None)

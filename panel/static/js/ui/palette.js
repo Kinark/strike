@@ -31,17 +31,21 @@ function routeMeta(r) {
 function places() {
   /** @type {Hit[]} */
   const out = [
-    { href: '#/', title: 'Standing', meta: 'Where the account stands and what needs you', kind: 'place' },
-    { href: '#/asks', title: 'What Stripe asks', meta: 'Requirements, deadlines, the field for each', kind: 'place' },
-    { href: '#/details', title: 'Your details', meta: 'Facts typed once, offered to every form', kind: 'place' },
-    { href: '#/register', title: 'Register', meta: 'What changed between reads, and what was sent', kind: 'place' },
-    { href: '#/atlas', title: 'The atlas', meta: 'Every route in 19 product areas', kind: 'place' },
+    { href: '#/', title: 'Overview', meta: 'Where your account stands, and the next steps', kind: 'place' },
+    { href: '#/fix', title: 'Your information', meta: 'What Stripe asks for, and what does not match', kind: 'place' },
+    { href: '#/cases', title: 'Support cases', meta: 'The one message to send, and every case', kind: 'place' },
+    { href: '#/outside', title: 'Formal complaint', meta: 'The letter to send Stripe, then the regulator', kind: 'place' },
+    { href: '#/details', title: 'Saved details', meta: 'Typed once, filled into every form', kind: 'place' },
+    { href: '#/history', title: 'Activity', meta: 'Changes sent from here, and changes seen', kind: 'place' },
+    { href: '#/docket', title: 'All findings', meta: 'Under the hood · every finding with its source', kind: 'place' },
+    { href: '#/asks', title: 'Requirements', meta: 'Under the hood · as Stripe keys them', kind: 'place' },
+    { href: '#/atlas', title: 'Every route', meta: 'Under the hood · 19 product areas', kind: 'place' },
   ];
   for (const b of store.tree?.essentials ?? []) {
-    out.push({ href: fileHash(b.id), title: b.title, meta: `The file · ${b.leaves.length} reads`, kind: 'place' });
+    out.push({ href: fileHash(b.id), title: b.title, meta: `Under the hood · ${b.leaves.length} reads`, kind: 'place' });
   }
   for (const a of store.tree?.areas ?? []) {
-    out.push({ href: atlasHash(a.id), title: a.name, meta: `The atlas · ${a.count} routes`, kind: 'place' });
+    out.push({ href: atlasHash(a.id), title: a.name, meta: `Under the hood · ${a.count} routes`, kind: 'place' });
   }
   return out;
 }
@@ -50,7 +54,7 @@ export function createPalette() {
   const input = h('input', {
     class: 'palette__input', type: 'search', role: 'combobox', 'aria-expanded': 'true',
     'aria-controls': 'palette-list', 'aria-autocomplete': 'list', autocomplete: 'off',
-    spellcheck: 'false', placeholder: 'Find a place or a route — "payouts paused", "roll api key"',
+    spellcheck: 'false', placeholder: 'Find a page, or anything Stripe lets you do: "payouts paused", "refund"',
     'aria-label': 'Find',
   });
   const list = h('ul', { class: 'palette__list', id: 'palette-list', role: 'listbox', 'aria-label': 'Results' });

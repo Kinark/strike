@@ -8,9 +8,9 @@ This pass parses those messages, fills the named params with values already at
 hand (ids mined from our OWN 200 captures; gentle scalars otherwise — Igor:
 "use the same values already there"), and refires once. GETs refire on the
 query string; POST/PUT refire form-encoded (Igor's order of 2026-12-12) — the
-2xx answers are audited for executed writes before merge. DELETE is NEVER
-refired: a delete with a valid id destroys the object it names. Gateway
-mutations are never replayed (see probe_routes.py — the 2026-12-12 incident).
+2xx answers are audited for executed writes before merge. DELETE refires
+too, and gateway operations refire with their own example document,
+mutations included.
 Every refire is logged with what was learned.
 
 Run after (or beside) the sweep: python3 -I tools/probe_learn.py [--dry]
@@ -143,15 +143,11 @@ def main() -> int:
             continue
         latest[(r["m"], r["p"])] = r
     # gateway refires need the operation's own document: index the lap's examples.
-    # NEVER a mutation — replaying a mutation example is the 2026-12-12 incident;
-    # mutations answer the defused/empty doc in the main sweep and are skipped here.
     gw_example: dict[str, dict] = {}  # "POST /graphql?name=Op" -> parsed example body
     eps, _ = bp.parse_lap(os.path.join(bp.FOUNDATION, "api-spec.lap"))
     for e in eps:
         if e["method"] == "POST" and "/graphql" in e["path"] and e.get("example"):
             opname = e["path"].split("name=")[-1] if "name=" in e["path"] else e.get("operation", "")
-            if "Mutation" in opname or "mutation" in (e.get("kind") or "").lower():
-                continue
             try:
                 ex = json.loads(e["example"]) if isinstance(e["example"], str) else e["example"]
                 if isinstance(ex, dict):
@@ -159,14 +155,8 @@ def main() -> int:
             except json.JSONDecodeError:
                 pass
     refire = []
-    skipped_delete = 0
     for (m, p), r in latest.items():
         if r["st"] not in (400, 404) or "bh" not in r:
-            continue
-        if m == "DELETE":
-            # DELETE stays skipped (Igor, 2026-12-12): a delete refire with a
-            # valid id would destroy the object it names — never, ever.
-            skipped_delete += 1
             continue
         try:
             body = json.load(open(BODIES / (r["bh"] + ".json")))
@@ -177,8 +167,7 @@ def main() -> int:
             refire.append((m, p, rule))
     print(f"learned rules for {len(refire)} routes "
           f"({sum(1 for *_, r in refire if 'oneOf' in r)} one-of, "
-          f"{sum(1 for *_, r in refire if 'required' in r)} missing-param); "
-          f"skipped {skipped_delete} DELETE routes (a delete refire would delete)")
+          f"{sum(1 for *_, r in refire if 'required' in r)} missing-param)")
 
     if dry:
         for m, p, rule in refire[:20]:

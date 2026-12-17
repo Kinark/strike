@@ -2,10 +2,9 @@
   "name": "@strike/panel",
   "private": true,
   "type": "module",
-  "description": "The account panel: your whole Stripe account as one tree, with every write previewed and confirmed.",
+  "description": "The account panel: your whole Stripe account as one tree, where a change is sent when you send it.",
   "scripts": {
     "dev": "python3 -I server.py",
-    "dev:rw": "python3 -I server.py --allow-writes",
     "build": "node scripts/verify-static.mjs",
     "test": "node --test static/tests/ && python3 -I tests/test_server.py",
     "lint": "eslint static/js static/tests",

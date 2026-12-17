@@ -1,9 +1,23 @@
 # The account panel
 
-Goal 3 of this project: your Stripe account kept as one file, read live through your
-own Dashboard login. It opens on where the account stands and what Stripe is asking
-for. Every finding cites the answer it came from. Every route that changes something
-is a form, and the exact request is shown before anything is sent.
+Goal 3 of this project: a panel for the owner of a Stripe account, written for someone
+who does not know what an API is. It reads your account through your own Dashboard
+login and tells you, in plain words:
+
+- **what is going on**: whether Stripe is taking your sales without paying you, whether
+  the "required action" it shows is something you can do at all, whether your support
+  cases are going in circles;
+- **what to fix**: everything Stripe holds about your business, compared with itself,
+  so every mismatch and gap can be settled in one sitting instead of one review at a
+  time;
+- **what to send**: the one message worth writing to support, drafted from your own
+  dates and amounts;
+- **where to go next**: Stripe's formal complaints process and the regulator or
+  ombudsman for your account's country, with a complaint letter and a dated list of
+  your contacts with support prepared.
+
+Raw data comes last. Every answer Stripe gave and every route its Dashboard can call
+are still here, under "Under the hood", closed until you open it.
 
 It is a local companion: a small server on your machine holds the session and makes
 the calls; the page in your browser only ever talks to that server.
@@ -11,14 +25,13 @@ the calls; the page in your browser only ever talks to that server.
 ## Run it
 
 ```sh
-python3 -I panel/server.py                  # http://127.0.0.1:8765, read-only
-python3 -I panel/server.py --allow-writes   # reviewed requests may be sent
+python3 -I panel/server.py                  # http://127.0.0.1:8765
 ```
 
-(`pnpm dev:panel` at the repo root runs the first form.) There is no separate
-session step. The first time the panel needs the login, it reads it from your
-browser. It refreshes the login on a 401. If the browser's own login has expired, it
-opens the Dashboard login page and carries on once you have signed in.
+(`pnpm dev:panel` at the repo root runs it.) There is no separate login
+step. The first time the panel needs your login, it reads it from your browser. If
+the browser's own login has expired, it opens the Dashboard login page and carries on
+once you have signed in.
 
 The panel needs to know which account to open. Run any agent-suite call once (it
 finds the account of your Dashboard login and remembers it), or set `account_id` in
@@ -30,294 +43,364 @@ the config. The panel, the MCP server and the CLI share one config and one engin
 3. `agent-suite/local/config.json`
 4. an older `panel/local/config.json`
 
-The write switch belongs to the panel: `--allow-writes`. The config's `allow_writes`
-is for agents and never turns writes on here.
-
 | Config key | Meaning |
 |---|---|
 | `account_id` | The account the panel opens on. |
-| `label` | A name for it in the index (optional). |
+| `label` | A name for it (optional). |
 | `expected_email` | The Dashboard login the session must belong to; a session for anyone else is refused. Learned at the first login when unset. |
 | `session.browser` | `auto` (the default: the browser you are signed in to the Dashboard with) or a browser's name (`firefox`, `chrome`, `safari`, `arc`, …). |
 | `session.dir`, `session.name` | Where the session files live (0600). Leave `dir` out for `/tmp/strike-<uid>/session`; keep it under `/tmp`. |
 | `accounts` | More account ids you own (`"<ACCOUNT_ID>"` or `{"id", "label"}`). The panel only ever calls accounts listed here, never one it merely saw in a response. |
-| `stripe_version_v1` | Version header for `/v1` and `/ajax`. |
-| `stripe_version_gateway` | Internal version header for the GraphQL gateway. The two are different on purpose: `/v1` answers `unknown_api_version` to the gateway's. |
+| `stripe_version_v1`, `stripe_version_gateway` | Version headers. The two are different on purpose. |
 | `login_wall_timeout_s` | How long to wait for you to sign in again before giving up (1–3600 s, default 300). |
-| `allow_writes` | Agents only (MCP server, CLI). The panel ignores it. |
 
-## What is in it
+## The four pages
 
-The index on the left is the file: the account, four pages, the twelve branches
-and the atlas.
+The four pages are the order a newcomer should take, and the index lists them in that
+order: see what is going on, give Stripe what it asks for, fix what does not match,
+write to Stripe once (after, so the message can say nothing is missing), and complain
+formally when support is stuck. Each page fits about one screen at 1440 px; on a phone
+a step is a short row. A list shows one tile or one line per thing, and its detail
+opens on its own page or one at a time. No sentence is said twice on a page, and no
+fact is said on two plain pages when one of them is where you act on it.
 
-- **Standing** (`#/`) opens with one sentence on where the account stands, built
-  from five reads: the account, the balance, the payout pause, Stripe's banner and
-  the open risk tasks. For example: "Payouts are paused and 1 ask is past due."
-  Under it:
-  - charges and payouts on or off, the deadline, the money available and pending;
-  - Stripe's own banner, quoted, with its button;
-  - the open risk tasks, earliest first;
-  - the docket: every finding in every answer read, most serious first (Needs you ·
-    Needs action · Worth a look · Notes);
-  - one line for what is about the reads rather than the account (refused, not
-    routed, gated by permission, answered with GraphQL errors). After a full read
-    of every route there are hundreds; each stays noted on its own route.
+### Overview (`#/`)
 
-  A finding gives its cause in plain words and its next step as links. It also
-  carries an **exhibit**: the route and the JSON path it came from. The exhibit opens
-  the answer at that path, highlighted. The same finding in several answers is
-  listed once, with the other places under "also".
-- **What Stripe asks** (`#/asks`): every requirement on the account, its
-  capabilities and its people in one list, by how late it is (past due, due now,
-  eventually, being checked). Each requirement shows who asks, any verification
-  error, the deadline, and the form field that answers it; the link opens that form
-  with the field in view. A requirement that wants a document says to upload it
-  first, with the purpose Stripe files it under. A requirement that is a review
-  rather than a field (`interv_…`) points at the open risk task and at the
-  support-case route.
-- **Your details** (`#/details`): the facts Stripe's forms keep asking for (business
-  name, addresses, support contacts, representative), typed once and offered to
-  every form. "Propose them from the live account" fills only the empty fields and
-  saves nothing until you press Save. They are kept in `details.json` (0600; in
-  `~/.config/strike/` if you made it, else `panel/local/`). Government ids, tax ids
-  and bank numbers are never stored.
-- **Register** (`#/register`) has two parts:
-  - every write sent from this panel since it started, stamped Sent, Refused or
-    Unsure;
-  - every re-read whose answer moved: what changed, was added or was removed, each
-    linking to its path.
-- **The file** (`#/file`): the twelve branches every account has. They are status and
-  restrictions, account and business details, capabilities, balance and payouts, API
-  keys and webhooks, team and security, support, payments, billing, issuing, tax, and
-  terminal: 96 reads in all. Each branch lists its reads with their last answer and
-  what they flagged, and the tasks that act on them.
-- **The atlas** (`#/atlas`): all 5,219 routes of the Dashboard's API in 19 product
-  areas. An area filters by words, method, "read already" and "writes only".
-  "Read the N routes that need no id" reads the bulk-readable ones (1,783 across all
-  areas).
-- **Find** (⌘K or `/` anywhere; `#/find?q=` as a page) searches the places and every
-  route in plain words: "roll api key", "open a support case", "who can log in".
+A short status as the title ("Payouts stopped"), one line under it from your account's
+own answers (Stripe still takes your sales, how long no payout has arrived, how much
+is held), then the **next steps, in order**, as tiles in one row. A tile is a short
+name, a caption that makes sense to someone who has seen nothing else (what it is,
+what it is for, the counts in a sentence), and the link to where you take it. There is
+no big number on a tile. A step already done shows a tick.
 
-### One route (`#/r?id=…`)
+| Step | Its caption says | Opens |
+|---|---|---|
+| Stripe's requests | How many things Stripe is waiting for from you, naming the first two, and how many are past Stripe's date. | Your information, at what Stripe requested. |
+| Your information | How many things are missing, or written differently in different places. When there are none, the step is ticked: "Nothing is missing or mismatched". | Your information, at what does not match. |
+| Message to Stripe | That a message to Stripe support is ready to copy, what it asks (what is still required, who decides and by when, why your money is held), and to send it in one of your N open support cases, not all of them. While the steps above are not done: "Do the earlier steps first". | Support cases. |
+| Formal complaint | That support has no deadline and a formal complaint does (15 business days in most countries), and that the letter is ready. Shown when the account is restricted and support is going in circles, asks only to "contact support", or has been stuck for weeks. | Formal complaint. |
 
-The head names the route, its transport and how it is known (seen in the Dashboard,
-answered a live probe, …).
-- **Reads.** A read shows the status, whether the answer is live, what it flags, and
-  the whole answer four ways:
-  - **Rows**, for a list: each row opens to its full JSON and the routes that act on
-    that item;
-  - **Tree**, the complete JSON;
-  - **Find**, by key or value;
-  - **Request**, the exact request the panel sent, with credentials redacted.
-- **The side column.** It holds the routes around this one (the same resource, its
-  items, the routes above and below) and the reference: auth, permissions, the
-  documented return shapes and errors.
-- **Pages, other hosts and sessions.** Dashboard pages, third-party hosts, session
-  routes and the gateway's own addresses (`POST /graphql` with no operation) are
-  listed, each saying why the panel does not call it.
+Under the tiles, **Meanwhile** (not a step: it runs alongside them): when payments are
+on and payouts are off, that every sale through Stripe adds to what is held.
 
-Opening a page never reads anything. A read is always a click ("Read it", "Read
-again", "Re-read the file"). The one exception is a fresh start: when the panel has
-read nothing at all, Standing reads the twelve branches once, three reads at a time
-(about 30 s).
+Each step also
+carries a sentence with its facts (`body`), for agents.
 
-Secrets in answers (`secret`, `client_secret`, `sk_live_…`-shaped values, …) are
-masked by one rule in every view: rows, tree, find, the register and the review.
-"Show secrets" reveals them everywhere at once until you hide them again. They are
-shown, not withheld.
+The findings behind the steps are not on this page (Igor: "records don't interest
+people"). They are still made, for agents and under the hood (**All findings**):
 
-## How a write happens
+| Stamp | When |
+|---|---|
+| Money held | Payments are on while payouts are off or paused. It says how much is held and since when no payout arrived. |
+| Not yours to do | Stripe lists a required action that names no document and no field, only "contact support", and your cases are already open. |
+| Their date | Stripe shows a date on a restriction. It says what the date is (the day the restriction applied, or may apply) and that nothing commits Stripe to answer by any date. |
+| Loop | Several cases about the same thing, and most of Stripe's replies say only "we are reviewing". |
+| Marked on you | A case is shown as waiting on you, and Stripe's last message there asked you for nothing. |
+| Escalated | Stripe's replies say "escalated" or name another team, and nothing visible has changed since. |
+| One at a time | The account is restricted and Stripe has required many things over time: check them all now rather than hear the next one after the next wait. |
+| Asked of you | Requirements you can really answer, with a field or a document. |
+| Clear | Nothing is holding the account. |
 
-A write is a form generated from the route's own parameters, named exactly as they
-travel (`company[address][city]`). It starts from what is live: the matching read is
-shown with its age, so you edit values instead of retyping them. Required, live and
-edited fields come first; the rest are one click away, and a filter finds any of
-them (`POST /v1/account` has 990). A field says what it expects (a list, one value
-per line; a map, `key=value` lines; a number; true or false), and a value that does
-not fit is marked before review. Emptying a live value is an explicit clear, and
-the form says so. "Use your details" fills a field from Your details; "Fill N empty
-fields" does them all. Drafts are kept in memory per route and account until you
-discard them.
+A finding, and a step, states what your account's answers show and what that does to
+you. It does not claim to know why Stripe does it.
 
-1. **Review the request.** The server re-reads the live object, drops every field
-   whose value already equals it, and returns the changes, the fields left as they
-   are, and the exact request: method, URL, headers with credentials redacted, body.
-   The review shows it as a carbon copy. The server also issues a one-time token
-   bound to that exact request.
-2. **Confirm.** A change needs a checkbox. A delete, and a verified gateway
-   mutation, need the id of the thing they act on typed out; the id comes from the
-   reviewed request, not from the form.
-3. **Send.** The server rebuilds the request from the token and refuses if it is not
-   identical to what was reviewed. It then sends it once, shows Stripe's answer
-   stamped Sent or Refused, and reads the live values again. A send whose fate is
-   unknown (a timeout, a 5xx) is stamped **Unsure**: it was not resent and may have
-   landed, and the receipt names the read that tells. So is a confirm the panel
-   server did not answer clearly (a dropped connection, a server error): "Not sent"
-   appears only when the server refused before sending.
+### Your information (`#/fix`)
 
-**Uploads.** `POST /v1/files` is a form with a file picker (or a dropped file) and
-the purpose Stripe files it under. The page sends the file's bytes to the panel
-server (`POST /api/upload`, at most 32 MiB), which previews the multipart request
-like any write. The review names the file, its type, size and SHA-256, and never
-shows its bytes. The confirm sends exactly those bytes once to `files.stripe.com`,
-and the receipt shows the `file_…` id with a copy button: every route that wants a
-document takes that id. Choosing another file throws the previous preview away.
+The line under its title is the count ("Stripe is waiting for 2 things from you, and 2
+more are missing or do not match."), and its sections are in the order to work through
+them:
 
-**Gateway mutations.** Replaying a captured mutation executed real writes when the
-route map was built, so a gateway mutation is shown with the request it would send
-and is never sent, unless it is on the verified list (`agent-suite/strike/verified.py`).
-A verified mutation has a document written and checked by hand, a form for exactly
-its variables (choices for its enums, a link to the read that lists valid ids), the
-mutation that undoes it, and the read that shows the object afterwards. It goes
-through the same review, with its document and variables on the carbon copy, and
-its target's id typed at the confirm.
+1. **Requested by Stripe**: each requirement in plain words, with its
+   date and the one way it is answered: a field here ("Answer it"), or a document
+   picked here ("Send the document": the file is uploaded and attached to what asked
+   for it, in one go).
+2. **Missing or mismatched**, from the check-up. It compares four answers (the
+   account, its people, its bank accounts, the company registration when Stripe holds
+   one):
+   - the legal name, in every place that holds it (the account, the registration, each
+     bank account's holder name);
+   - the business address across records, and a second country on file;
+   - the business phone, and whether it is from the account's country;
+   - the tax ID and registration number against the registration;
+   - the public details Stripe reviews (name, website, description, category, support
+     contacts), the account email, the terms;
+   - each person: missing name, date of birth, address, ID number or title; identity not
+     verified, with Stripe's own reason; no representative, or one living in another
+     country; owners' shares over 100%;
+   - each bank account: rejected, asked for more, in another country or currency;
+   - everything Stripe has asked for before, checked again for empties.
+3. **Worth a look**: what the check-up could not call wrong, but may be.
+4. **On Stripe's side**: a requirement that names no field and no document, only
+   "contact support", is a review on Stripe's side; it links to your support case,
+   where the answer is sent from here, and the formal complaint.
 
-Closing a review that was not sent throws its token away, so nothing stays
-confirmable.
+Then, folded: what is in order, and what Stripe will ask for later. A step's tile opens
+the page at its section (`#/fix/asks`, `#/fix/to-fix`).
 
-The guards, all on the server, all covered by tests:
+A missing field Stripe asks for now is listed once, under what Stripe asks for, with
+its date; the check-up does not repeat it, and "asked for before" counts a field it
+has already named without naming it again.
 
-- Read-only unless started with `--allow-writes`; a confirm is answered 403 otherwise.
-- **Write interlock**: the transport refuses any non-GET request unless a confirm
-  armed it for exactly that method, path and body. The same holds for any gateway
-  document that is not a query. A write that was not previewed cannot leave, whatever
-  code path asks for it.
-- Tokens are single-use and expire after ten minutes.
-- **Gateway mutations are shown, never sent**, except the verified ones. A verified
-  mutation sends its own checked document and only the variables it declares; an
-  undeclared variable, a value outside an enum, or a document from anywhere else is
-  refused.
-- Session routes (they sign you out) and third-party hosts are never called.
+"Change it" opens a few labelled fields. Where several places should say the same
+thing, "Make them all say" offers the spellings on file. "Send the change" sends
+it at once and shows what Stripe had and what it has now. Every missing detail of a
+person has its field (name, date of birth, address, email, phone, ID number, title).
+A field the route map does not carry is sent like the others once you change it, with
+one line saying Stripe may refuse it; the link to the Dashboard page stays beside it.
+An identity or a business Stripe has not verified gets "Send a document".
+
+### Support cases (`#/cases`)
+
+Your support cases, read together. The line under the title says what they add up to
+("5 open. 8 of Stripe's 10 replies only say “we are reviewing”."). First **your message**, on one card: the
+case to write it in (the open one where a person last gave a real answer) and the
+message, drafted from your account's dates and amounts, in a box you can edit, with a
+Copy button. Cases marked as waiting on you with nothing asked get a line in that
+message; nothing is written in them. **Send in this case** sends what is in the
+box as a reply in that case, at once, the way the Dashboard's own reply box does;
+Copy is still there to paste it yourself.
+
+Then **your cases**, one tile each: its subject, its age, its stamps (Write in this one,
+Shown as your turn, No answer, Only “reviewing”, Closed then reopened, Escalated,
+Passed around) and its
+waiting strip. A tile opens the case on its own page (`#/cases/<id>`), which has:
+
+- what Stripe shows the case as, beside who is really waiting on whom, and what each
+  stamp means;
+- **the waiting strip** with its dates: your messages on top; under them Stripe's
+  replies, filled when it answered or asked you something, hollow when it only said it
+  is reviewing, a red cross where it closed the case. The shaded end is how long your
+  last message has waited. On a phone the strip is shown only here;
+- every message as a chat: Stripe's on the left with the sender's name, yours on the
+  right; a reply that asks you for something or only says it is reviewing carries a
+  stamp (the second is a hollow, dashed bubble, as on the strip); a close or a reopen
+  is a dated line across;
+- under the thread, a reply box: the one message, if this is the case to write in;
+  an empty box otherwise (with a line naming the case your one message goes in). A
+  closed case says so. **Send in this case** sends it once. Stripe keeps a message
+  as one block of text, so each paragraph break is sent as ` ¶ `. Stripe's copy of
+  the case shows a new reply late: until it does, the message sits in the thread
+  with a dashed outline, "sent from here, not in Stripe's copy yet", and the box is
+  not refilled with the draft. A reply Stripe refuses stays in the box, with what
+  Stripe said.
+
+How a reply is read (`agent-suite/strike/cases.py`): the quoted earlier message is
+cut off, then phrase families decide whether the reply asks you for something, only
+says it is reviewing, or answers. A reply that matches nothing counts as an answer,
+and a long reply is never called a holding reply. The rules are English, with a few
+Portuguese and Spanish phrases.
+
+### Formal complaint (`#/outside`)
+
+A formal complaint has a deadline; a support case does not. The page is in the order
+to use it:
+
+- **1. To Stripe**: Stripe's formal complaints process, a form and an
+  address separate from support. Two tabs: the **letter**, drafted (only dates,
+  counts and amounts from your own account), and your **support history** (one
+  dated line per message and status change, never the messages themselves). Both can
+  be copied or saved as a text file. Under them, the deadlines Stripe publishes for
+  itself (most places: acknowledged in 5 business days, answered in 15, never later
+  than 35).
+- **2. Outside Stripe**, for when Stripe has not settled it in 15 business days: the bodies outside Stripe for the
+  account's country, as tiles; the one picked shows how to file, who can use it, what
+  to do first, what happens next and what it costs, and the official page it was read
+  from (on 2026-12-16).
+
+| Account in | Doors |
+|---|---|
+| Any country | Stripe's formal complaints process: a form and an address separate from support, with deadlines Stripe publishes for itself (most places: acknowledged in 5 business days, answered in 15, never later than 35). |
+| United States | The state regulator that licenses Stripe Payments Company as a money transmitter; the CFPB; the state attorney general. |
+| UK, Switzerland, Gibraltar | Financial Ombudsman Service. |
+| EEA | Financial Services and Pensions Ombudsman (Ireland). |
+| Brazil | Stripe's Ouvidoria; Banco Central do Brasil. |
+| Australia, New Zealand, India | AFCA; FSCL; Stripe's Nodal Officer, then the RBI Ombudsman. |
+| Canada, Malaysia | Stripe's own process only: its complaints page names no outside body. |
+| Elsewhere | The formal complaint, and a note that the outside body was not looked up. |
+
+Which doors apply follows the account's country, not where you live: the Stripe
+company you deal with is the one that serves the account, named in small print under
+the doors (a US state is spelled out: "Oregon", not "OR").
+
+This page is not legal advice.
+
+## The other pages
+
+- **Saved details** (`#/details`): the facts Stripe's forms keep asking for, typed
+  once and offered to every form. One group open at a time, each line saying how many
+  of its fields are filled. The person group is the account's **representative** as
+  Stripe has it, named on its line, who may not be the person signed in. Kept in `details.json` (0600). Government ids, tax ids and
+  bank numbers are never stored.
+- **Activity** (`#/history`): every change this panel sent, stamped Sent, Refused or
+  Failed, and everything on the account that was different at the next check.
+- **Under the hood** (closed until you open it):
+  - **All findings** (`#/docket`): every finding in every answer read, each citing the
+    route and JSON path it came from;
+  - **Requirements** (`#/asks`): the requirements as Stripe keys them;
+  - **The account, branch by branch** (`#/file`): twelve branches, 96 reads;
+  - **Every route** (`#/atlas`): all 5,219 routes in 19 areas;
+  - **One route** (`#/r?id=…`): its answer as rows, tree, find and request; a write as
+    a form of its own parameters. A gateway operation with no captured document, and
+    the gateway's own address, take the GraphQL document typed into the form;
+  - **Find** (⌘K or `/`): pages and routes in plain words.
+
+## When the panel reads
+
+Opening a page never reads anything. "Check again" (top right) reads the account: ten
+reads, then one per support case, three at a time, about 15 seconds. It changes
+nothing. The one exception is a fresh start: when the panel holds no answer at all, the
+first page runs that check once.
+
+## How a change is sent
+
+A change is sent when you press its button ("Send the change", "Send it", "Upload
+it", "Delete it", "Send the document", "Send in this case"). There is no switch to turn
+writes on and no confirmation step, except for a repeat (below).
+
+1. **The server reads** what Stripe holds now, to show what will change.
+2. **It sends every value**, retrying a 429, a server error or a timeout like a read,
+   tells you whether Stripe accepted it, and reads the account again. A send that never
+   answered is stamped **Failed**.
+3. **The receipt** shows "Stripe had" beside "Now", Stripe's answer, and the exact
+   request folded under "technical".
+
+Three things keep a send from landing twice by accident:
+
+- **A repeat asks first.** The engine remembers each send for ten minutes by the
+  request itself (the route, every value, each file's digest; a reply by its words,
+  however they were laid out). The same one pressed again is not sent: the page says
+  what became of the first ("…and Stripe took it", "…and Stripe did not answer, so it
+  may or may not have arrived", "This is already on its way") and offers "Leave it"
+  (focused) and "Send it again". What Stripe refused is not a repeat and goes straight
+  out.
+- **A slow send says what it is doing.** After 2.5 seconds the line reads "Still
+  sending your message" or "The file is still uploading", with the seconds beside it.
+  When an attempt fails it says why and which one is next ("Stripe did not answer.
+  Trying again: attempt 2 of 3").
+- **"Stop waiting" ends the attempts.** No further attempt is made and the wait before
+  one ends at once. An attempt already out is not recalled, and the page says so: it
+  may still arrive, and sending the same thing again will ask first. Closing the
+  dialog during a send stops it the same way.
+
+Words typed in a reply box stay there until they are sent: the page is not redrawn
+over them, wherever the focus went.
+
+What the server holds to, covered by tests:
+
+- A gateway mutation sends its captured document; a hand-verified one sends its own
+  checked document; one with no captured document sends the one given.
+- A reply (`POST /api/reply`) goes to the Dashboard's own route for the case, once,
+  with paragraph breaks marked; an empty one is refused before anything is sent.
+- A document (`POST /api/attach`) is two requests: the upload, with the purpose
+  Stripe names for that requirement, then the write that puts the file's id in the
+  field that asked. If the upload does not land, nothing is written.
+- A Dashboard route outside `/v1` and `/ajax` is sent with the cookie and the csrf
+  token, never the session key.
+- Session routes are called like any other (one can sign you out). A third-party route
+  goes to its own host with no Stripe credentials. Neither is swept by a check.
 - The account id comes from the config on the server; the page cannot retarget it.
 
 ## What the browser can and cannot do
 
-The server only talks to pages it served itself:
-- It binds 127.0.0.1 and refuses requests whose `Host` is not its own address.
-- It refuses cross-site requests.
-- Every API call must carry an `X-Panel` header, which another website open in your
-  browser cannot add without a preflight this server never answers.
-
+The server binds 127.0.0.1, refuses requests whose `Host` is not its own address,
+refuses cross-site requests, and requires an `X-Panel` header on every API call.
 Pages are served with a strict Content-Security-Policy (own origin only, no inline
-script or style) and nothing is loaded from the network. The session (cookie,
-session key, csrf token) exists only in the session directory and in outgoing
-request headers. It is never sent to the page, logged, or written into a response.
-Account data lives in the server's memory until it stops. The browser stores only
-the theme and whether the atlas is open (`localStorage`, `strike.panel.v2`); form
-drafts stay in the page's memory.
+script or style) and nothing is loaded from the network. Links to regulators and to
+Stripe open in a new tab with no referrer, and only `https:` and `mailto:` addresses
+are ever made into links.
+
+The session (cookie, session key, csrf token) exists only in the session directory
+and in outgoing request headers. Account data, your support messages included, lives
+in the server's memory until it stops. The browser stores only the theme and whether
+"Under the hood" is open (`localStorage`, `strike.panel.v3`). A letter or record you
+save as a file is written by your browser, wherever you put it.
 
 ## How it is built
 
 ```
 server.py            HTTP: static files, the /api/* endpoints, the gates
 static/index.html    the shell: the index, the bar, the page
-static/css/          tokens → base → shell → parts → views (values live only in tokens.css)
+static/css/          tokens → base → shell → parts → views → plain
 static/js/           vanilla ES modules, no dependencies, no build step
   main.js            the router: one view at a time, one AbortController per view
-  store.js           the one source of truth: state, tree, drafts; one poll clock
-  api.js, dom.js     fetch with the X-Panel header; the h() builder (textContent only)
-  lib/               pure functions: format, routes and hashes, data shaping (unit-tested)
-  ui/                the shell, the find palette, parts (stamps, exhibits, marks), the
-                     answer (rows, tree, find, request), the JSON tree, the form, the review
-  views/             standing, asks, details, register, file, atlas, route, find
+  store.js           one source of truth: state, the situation, the tree, drafts; one poll clock
+  lib/               pure functions: format, routes, data shaping, plain words (unit-tested)
+  ui/plain.js        the waiting strip, the fixer, the document sender, the draft box, folds, tabs
+  ui/review.js       the review; `plain` mode for the plain pages
+  ui/                the shell, the palette, parts, the answer, the JSON tree, the form
+  views/             home, fix, cases, outside, details, history; docket, asks, file, atlas, route, find
   types.d.ts         the server's answers, typed; tsc checks every module (checkJs, strict)
 static/tests/        node --test over lib/
 tests/test_server.py the server's gates and endpoints over loopback HTTP, fake wire
 ```
 
-The page is drawn from the state on the server. A poll (every second while a scan
-runs, every ten when idle, paused while the tab is hidden) brings the counts. Each
-state carries an account generation, so an answer for the account you just left is
-dropped. A view re-draws only when what it shows moved. A form you are editing is
-never re-drawn under you: it says the live values changed and offers to start from
-them.
+The plain pages are drawn from one answer, `GET /api/situation`, which the server
+builds from the reads it already holds and never by reading. It is fetched once per
+change (the server's read counter) and shared by the four pages. A page with an
+editor or a draft open is not redrawn under you.
 
-The look is a case file: paper and ink, one carbon-blue accent, red only for what is
-past due, critical or a delete. Titles are set in a serif, the interface in the
-system sans, and routes, ids and values in mono. It has a light and a night theme
-(following the system until you pick one) and honours reduced motion.
-
-Everything else is the strike engine in `agent-suite/strike/`, shared with the MCP
-server and the CLI:
+Everything that decides what to say is in the strike engine (`agent-suite/strike/`),
+shared with the MCP server and the CLI, pure and tested without a network:
 
 ```
-engine.py            one engine per account: reads, cache, change log, scan (3 at a time),
-                     attention, standing, preview/confirm/discard, interlock
-standing.py          where the account stands, from five reads
-tree.py              the twelve branches, the 19 areas, related-route discovery
-signals.py, remedies.py   the scanner that turns any answer into findings; their next steps
-health.py            one finding across many answers, listed once
-forms.py             route parameters → form fields; live prefill; the minimal patch
-requirements.py      requirement keys → who asks, how urgently, where to answer
-vault.py             Your details: field matching, seeding, storage
-fetcher.py           the browser-cookie → session fetcher
-catalog.py, transport.py, session.py, call_builder.py, semantic.py   routes, auth, sessions, calls, search
+cases.py             support cases: what each reply does, who waits on whom, the loop
+checkup.py           everything Stripe holds about the business, compared with itself
+situation.py         the findings, the plan, the drafts
+recourse.py          the doors outside Stripe by country, the complaint, its deadlines
+plain.py             requirement keys and form fields in plain words
+engine.py            situation(): the above from the answers held; the check's read plan
+standing.py, signals.py, remedies.py, health.py, forms.py, requirements.py, vault.py, …
 ```
-
-The panel has no route map, auth matrix or session logic of its own, so the docs
-portal, the agent suite and the panel cannot disagree about a route.
 
 ## Tests
 
 ```sh
-pnpm --filter @strike/panel check        # 34 frontend tests, 24 server tests, lint, typecheck
-pnpm --filter @strike/agent-suite test   # the engine, including its 70 account-layer tests
+pnpm --filter @strike/panel check        # 46 frontend tests, 28 server tests, lint, typecheck
+pnpm --filter @strike/agent-suite test   # the engine: 449 tests, 60 of them the plain layer
 pnpm --filter @strike/panel build        # every module parses, imports resolve, assets exist
 ```
 
-What each test file covers:
-- **`tests/test_server.py`** starts the real server on a loopback port with the
-  engine's wire replaced by a recording fake. It checks:
-  - the gates: Host, cross-site, `X-Panel`, the path out of `static/`, bad bodies;
-  - that opening pages sends nothing, and the requirements page reads only when
-    asked;
-  - that a closed review leaves nothing confirmable;
-  - that a confirm sends once and lands in the register;
-  - that a timed-out write answers Unsure and is not resent;
-  - two accounts, each its own engine, and an account not in the config refused
-    everywhere;
-  - uploads: a read-only preview names the bytes and refuses to send, a confirmed
-    upload sends exactly the previewed bytes once, as multipart, to
-    `files.stripe.com`, a second pick replaces the first, and bad uploads (empty,
-    too big, wrong type, no `X-Panel`) send nothing;
-  - verified mutations: the checked document on the carbon copy with
-    `STRIPE-V2-SIG` shown and the secrets redacted, the target id to type, one send,
-    and an unlisted mutation never sendable.
-- **The account-layer tests** (`agent-suite/tests/test_account.py`) run the whole
-  write path against the same fake: preview, confirm, exactly one request,
-  single-use, tampered and expired tokens, the interlock. They also cover the
-  three-at-a-time scan, standing and the folded docket.
-
-No test sends anything.
+`agent-suite/tests/test_situation.py` runs the plain layer on an invented business
+with invented cases: what a reply does, the "waiting on you" flag (and that it is not
+raised when Stripe did ask), the loop, the check-up's every rule, each finding, that
+the plain pages never speak in routes, the doors by country, and that the letter
+states only what the record shows. `tests/test_server.py` checks that the plain pages
+read nothing on opening and that a check only reads, and that a reply and a document
+are each sent once, to the right place. Every test runs on a fake wire: none reaches
+Stripe.
 
 ## What to know before relying on it
 
-- The route map is a snapshot: Dashboard captures 2026-12-02/03, its JavaScript
-  2026-12-04, Stripe's published spec 2026-11-18.endive. The Dashboard changes. A
-  route listed here can be unrouted, beta-gated or platform-only for your account;
-  the panel shows the status Stripe answers rather than hiding the route.
-- Form fields come from the parameters the Dashboard's own schema declares. A
-  route may accept less than it declares, or want a combination the schema does not
-  spell out. Stripe's answer is shown as it comes.
-- Verified live, read-only (2026-12-15), in Chrome and Firefox: every view, the
-  twelve branches (96 reads, three at a time), standing, the docket and its
-  exhibits, requirements, forms prefilled from live values, and the review. Also
-  verified: no page overflows sideways at 390 px, and the drawer holds focus. The
-  send path is verified against a fake wire only. **No write has been sent to a live
-  account by this panel.**
+- **It reads; it does not know.** A finding is a rule over your account's answers. The
+  panel says what the record shows, with the numbers, so you can check it against
+  what you remember.
+- **Support replies are read by their wording.** A reply in a language or a phrasing
+  the rules do not know counts as an answer, so the count of "we are reviewing"
+  replies can be too low, never too high by that mistake. Stripe can change its
+  wording.
+- **The doors were read on 2026-12-16** from each body's own site. Rules and addresses
+  change; each door links its source. Countries not listed get only Stripe's own
+  process.
+- **The route map is a snapshot**: Dashboard captures 2026-12-02/03, its JavaScript
+  2026-12-04, Stripe's published spec 2026-11-18.endive.
+- **No write has been sent to a live account by this panel**, a reply and a document
+  included. The send paths are proven on a fake wire. The reply route was captured
+  twice from the Dashboard (2026-12-02/03); the field a document's file id goes in
+  (`…[document][front]`, `…[files]`) is from Stripe's published spec, not a capture.
+- **A reply shows as pending until Stripe's copy has it.** The match is on the first
+  60 characters; the pending mark lives in the server's memory and is gone when it
+  stops (the message itself is in the case). The plain pages were driven in Chrome, light and dark, at 1440 and
+  390 px: no console errors, no sideways overflow.
 
 ## Not there yet
 
-- **A live write.** Writes, uploads and verified mutations are proven end to end
-  in a browser against a fake wire (sent once, receipts, Unsure on a 502, the typed
-  id), not against a live account. The first live send is the owner's order.
-- **Verified mutations: two.** The other 756 gateway mutations stay display-only;
-  each one added to the list is checked by hand, one at a time.
-- **Browsers.** Driven in Chrome, Firefox and WebKit (Safari's engine, through
-  Playwright; not the Safari app itself), light and dark, with axe (WCAG 2.2 AA)
-  clean on every view. No live screen-reader pass yet.
-- **Several accounts.** Switching is built, tested, and driven in a browser on two
-  fake accounts (a switch in the middle of a read drops the stale answers). Only one
-  real account has been configured: the other account a login can see is never
-  called unless it is in the config.
+- A live send of anything, a reply and a document included.
+- Three things on "Your information" still only link to the Dashboard: adding a
+  person, adding a bank account, accepting the terms. Each has its raw form under the
+  hood.
+- A Dashboard page (27 `GET` routes that answer HTML) is listed, not read, by the
+  panel; an agent's `call` fetches one.
+- Firefox, WebKit, an automated accessibility check and a screen-reader pass for the
+  plain pages (the pages under the hood had them on 2026-12-16).
+- Other languages, in the interface and in the reading of support replies.
+- More countries' outside bodies, each read from its own site.

@@ -72,13 +72,13 @@ function askRow(r, now) {
 
 /** @param {Ctx} ctx */
 export function render(ctx) {
-  ctx.crumbs([{ text: 'What Stripe asks' }]);
-  ctx.title('What Stripe asks');
+  ctx.crumbs([{ text: 'Under the hood' }, { text: 'Requirements' }]);
+  ctx.title('Requirements');
   const body = h('div');
   const readBtn = button({ variant: 'quiet', icon: 'refresh', label: 'Read the three sources again', onclick: () => load('fresh') });
   mount(ctx.page,
     pageHead({
-      kicker: 'What Stripe asks',
+      kicker: 'Requirements, as Stripe keys them',
       title: 'Requirements, by how late they are',
       lede: 'Read from the account, its capabilities and its people. Each ask names the form field that answers it; a review names the conversation instead.',
       actions: readBtn,

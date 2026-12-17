@@ -340,7 +340,7 @@ export const PROV_LABEL = /** @type {Record<string,string>} */ ({
 
 export const KIND_LABEL = /** @type {Record<string,string>} */ ({
   read: 'Read', write: 'Write', delete: 'Delete', page: 'Dashboard page',
-  external: 'Third party', session: 'Session route', upload: 'File upload',
+  upload: 'File upload',
   gateway: 'The gateway itself',
 });
 
@@ -349,9 +349,6 @@ export const KIND_LABEL = /** @type {Record<string,string>} */ ({
 export function notCalledWhy(kind) {
   switch (kind) {
     case 'page': return 'This is a Dashboard page: it answers HTML for the browser, not data. It is listed so the map is complete.';
-    case 'external': return 'This route lives on a third-party host. The panel sends your session to Stripe only, so it never calls it.';
-    case 'session': return 'Calling a session route can sign you out of the Dashboard: during the route census each of them killed a live session. Listed, never called.';
-    case 'gateway': return 'This is the GraphQL gateway\'s own address. Each operation it answers is its own route (…?name=Operation), with the document to send; this one has none, so there is nothing to call.';
     default: return '';
   }
 }

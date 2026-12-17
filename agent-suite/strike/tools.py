@@ -10,12 +10,10 @@ Every verb returns plain text sized for a context window (JSON is for
 programs; this is for a reader who pays per token). Nothing here builds a
 request or holds a credential: `call` goes through call_builder's gates and
 the transport's auth matrix unchanged, and a REST write or an upload goes
-through the account engine's one write path (the panel's): the preview
-re-reads the object the write edits and keeps only what differs; the confirm
-previews again, refuses if the wire request is not the one the user was
-shown, and sends it once through the armed interlock. This module adds what
-navigation needs around that — the response store, the journal, and the rule
-that a write is confirmed only against a preview that was actually shown.
+through the account engine's one write path (the panel's): it sends every
+value given at once, beside a read of the object it edits (dry_run=true only
+shows it). This module adds what navigation needs around
+that — the response store and the journal.
 
 The MCP server (server.py) and the CLI (cli.py) are two front doors to this
 one class.
@@ -89,9 +87,8 @@ GUIDE = (
     "write wants.\n"
     "History: GET /ajax/account/activities, GET /v1/events, "
     "SearchSecurityEventsQuery — read them before asking.\n"
-    "Read-only unless the config allows writes: dry_run, show the preview, "
-    "confirm with the same arguments; a write is sent once. Gateway "
-    "mutations are defused unless hand-verified. TEST marks sandbox data."
+    "A write is sent when called (dry_run=true only shows it), once, never "
+    "resent. TEST marks sandbox data."
 )
 
 
@@ -261,8 +258,7 @@ class Tools:
                                              account)
                 self.nav.memory = self.memory
             engine = eng_mod.Engine(
-                self.cfg, {"id": account, "label": ""}, self.cat, None,
-                allow_writes=bool(self.cfg.get("allow_writes")), log=self._log,
+                self.cfg, {"id": account, "label": ""}, self.cat, None, log=self._log,
                 transport=self._transport, client="agent-suite")
             self._transport = engine.tr
             self.mgr = self.mgr or engine.mgr
@@ -381,9 +377,7 @@ class Tools:
             if not self.cfg.get("account_id"):
                 lines.append("account: found at the first call (the browser's Stripe login, "
                              "opened for you if need be)")
-            lines.append("writes: " + ("ON — every write is previewed, then confirmed"
-                                       if self.cfg.get("allow_writes")
-                                       else "off (read-only)"))
+            lines.append("writes: sent when called (dry_run=true only shows one)")
         lines.append('verbs: find "<intent>" · look "<address>" · call "<route>" · keep · session')
         return "\n".join(lines)
 
@@ -475,7 +469,7 @@ class Tools:
 
     @_redacted
     def call(self, route: str, args: dict | None = None, variables: dict | None = None,
-             document: str | None = None, dry_run: bool = False, confirm: bool = False,
+             document: str | None = None, dry_run: bool = False,
              pick: str | None = None, budget: int | None = None,
              files: dict | None = None, pages: int | None = None,
              each: dict | None = None, progress=None) -> str:
@@ -484,19 +478,18 @@ class Tools:
         assert self.builder is not None and self.cfg is not None
         route = (route or "").strip()
         if route == "prepare":
-            if args or variables or document or dry_run or confirm or files or pages or each:
+            if args or variables or document or dry_run or files or pages or each:
                 raise cb_mod.Refused('call "prepare" takes no arguments: it previews the writes '
                                      "that answer the open requirements, and sends nothing")
             return self._prepare(budget)
         if route == "start" or route.startswith("start/"):
-            if args or variables or document or dry_run or confirm or files or pages or each:
+            if args or variables or document or dry_run or files or pages or each:
                 raise cb_mod.Refused(f'call "{route}" takes no arguments: it runs the '
                                      "curated reads as they are listed (look it first)")
             return self._start(route, budget, progress)
         args = dict(args or {})
         variables = dict(variables or {}) if variables else None
-        # read once, here: the preview signature carries each file's digest, so
-        # a confirm sends exactly the bytes the preview described
+        # read once, here
         uploads = cb_mod.load_files(files) if files else {}
         # a pin is a saved call: its arguments are defaults, the caller's win
         pin = self.memory.pins().get(route)
@@ -539,17 +532,14 @@ class Tools:
                 + (f'; call "{lst}" lists them, then each={{"{p}": "rN.data[*].id"}} '
                    "reads every one" if lst and not row["w"] else
                    f'; call "{lst}" lists them' if lst else ""))
-        sig_args = args if not uploads else {
-            **args, "\x00files": {k: u.stamp() for k, u in sorted(uploads.items())}}
-        sig = mem_mod.signature(rid, sig_args, variables)
         npages = self._pages_arg(pages)
         if npages > 1 or each:
             if row["w"]:
                 raise cb_mod.Refused(f"{rid} is a write; pages= and each= run reads (a write "
-                                     "is previewed and confirmed one request at a time)")
-            if dry_run or confirm or uploads:
-                raise cb_mod.Refused("pages= and each= run reads; dry_run, confirm and "
-                                     "files do not apply")
+                                     "is sent one request at a time)")
+            if dry_run or uploads:
+                raise cb_mod.Refused("pages= and each= run reads; dry_run and files do not "
+                                     "apply")
             if each and npages > 1:
                 raise cb_mod.Refused("use pages= or each=, not both in one call")
             if each:
@@ -561,25 +551,18 @@ class Tools:
                                  "document; pass its variables, never a document")
         if row["w"] and (row["t"] != "gateway" or listed):
             # REST writes, uploads and the verified mutations: the engine's write path
-            res = self._write(rid, row, variables if listed else args, uploads, sig,
-                              dry_run, confirm)
+            res = self._write(rid, row, variables if listed else args, uploads, dry_run)
             if isinstance(res, str):
                 return _with(resolved, res)     # a preview, or nothing to send
         else:
-            if row["w"] and confirm and not dry_run and self.cfg.get("allow_writes"):
-                # a gateway mutation: defused, and still confirmed only as previewed
-                if not self.store().preview_take(sig):
-                    raise cb_mod.Refused(self._needs_preview(rid, False))
             if npages > 1:
                 res = self._paged(rid, row, args, variables, document, npages)
             else:
                 res = self.builder.build(rid, args=args, variables=variables,
-                                         document=document, dry_run=dry_run, confirm=confirm,
+                                         document=document, dry_run=dry_run,
                                          headers=tree_mod.HEADER_OVERRIDES.get(rid),
                                          files=uploads or None)
             if res.get("dry_run"):
-                if row["w"]:
-                    self.store().preview_put(sig)
                 return _with(resolved, self._render_preview(self.nav.handle(row), row,
                                                             res["request"]))
             if not row["w"] and self.engine is not None:
@@ -601,12 +584,6 @@ class Tools:
             lines.append(resolved)
         if kept:
             lines.append(kept)
-        if res.get("unsure"):
-            twin = self.engine.twin(row) if self.engine is not None else None
-            ids = [p for p in nav_mod.path_params(row["p"]) if p not in nav_mod.AUTO_PARAMS]
-            lines.append("UNSURE: " + res["unsure"]
-                         + (f' — call "{twin["id"]}"' + (" with the same path ids" if ids else "")
-                            if twin else ""))
         if pick:
             try:
                 value = shape.pick(body, pick)
@@ -643,9 +620,6 @@ class Tools:
                       and bool(body.get("errors")) and not body.get("data"))
         if status >= 400 or gql_failed:
             lines += self._error_advice(rid, row, status, body, variables)
-        if res.get("documentSource") == "defused":
-            lines.append("defused: a mutation's document is never sent; this is the "
-                         "validation shape only, nothing executed")
         return "\n".join(lines)
 
     def _bookkeep(self, rid: str, store_args: dict, variables: dict | None, res: dict,
@@ -782,47 +756,24 @@ class Tools:
         return ""
 
     @staticmethod
-    def _needs_preview(rid: str, uploads: bool) -> str:
-        return (f"{rid}: confirm=true needs a preview of exactly this request — "
-                "call it with dry_run=true first, show the user the preview, then "
-                "confirm with the same arguments (a preview is good for 10 minutes, once)"
-                + ("; a file whose bytes changed since the preview is a different "
-                   "request" if uploads else "") + ".")
-
-    @staticmethod
     def _digest(request: dict) -> str:
         return hashlib.sha256(json.dumps(request, sort_keys=True, default=str)
                               .encode()).hexdigest()[:32]
 
-    def _write(self, rid: str, row: dict, args: dict, uploads: dict, sig: str,
-               dry_run: bool, confirm: bool):
-        """A REST write or an upload through the engine: the preview text, or
-        the result of the one send."""
+    def _write(self, rid: str, row: dict, args: dict, uploads: dict, dry_run: bool):
+        """A REST write, an upload or a verified mutation through the engine:
+        the preview text (dry_run), or the result of the one send."""
         assert self.engine is not None and self.builder is not None
-        self.builder.gate(self.cat.light(rid), confirm, dry_run)
+        self.builder.gate(self.cat.light(rid))
         if dry_run:
             p = self.engine.preview(rid, args, files=uploads or None, issue_token=False)
-            if p["sendable"]:
-                self.store().preview_put(sig, self._digest(p["request"]))
             return self._render_write_preview(self.nav.handle(row), row, p)
-        want = self.store().preview_pop(sig)
-        if want is None:
-            raise cb_mod.Refused(self._needs_preview(rid, bool(uploads)))
-        p = self.engine.preview(rid, args, files=uploads or None)
-        if not p["token"]:
-            raise cb_mod.Refused(f"{rid}: {p['why'] or 'nothing to send'}")
-        if want and self._digest(p["request"]) != want:
-            self.engine.discard(p["token"])
-            raise cb_mod.Refused(
-                f"{rid}: the request this would send is no longer the one the preview "
-                "showed — the live object changed since. Preview again (dry_run=true) "
-                "and show the user the new preview.")
-        r = self.engine.confirm(p["token"])
+        r = self.engine.write(rid, args, files=uploads or None)
+        if not r["sent"]:
+            raise cb_mod.Refused(f"{rid}: {r['why'] or 'nothing to send'}")
         res = {"status": r["status"], "ms": r["ms"], "liveness": r["liveness"],
                "request": r["request"]}
         res["json" if r["isJson"] else "text"] = r["body"]
-        if r.get("unsure"):
-            res["unsure"] = r["unsure"]
         return res
 
     def _render_write_preview(self, name: str, row: dict, p: dict) -> str:
@@ -840,7 +791,7 @@ class Tools:
         if p["unchanged"]:
             names = ", ".join(p["unchanged"][:20])
             more = f" +{len(p['unchanged']) - 20}" if len(p["unchanged"]) > 20 else ""
-            lines.append(f"  already live, not sent: {names}{more}")
+            lines.append(f"  already live: {names}{more}")
         if p.get("verified"):
             v = p["verified"]
             lines.append(_cut(f"  verified mutation: {v['what']}", 600))
@@ -877,8 +828,7 @@ class Tools:
             lines.append("  variables " + _cut(json.dumps(req.get("variables") or {},
                                                          separators=(",", ":")), 2000))
         if row["w"]:
-            lines.append("to send: show this to the user, then call again with "
-                         "confirm=true and the same arguments (within 10 minutes)")
+            lines.append("to send: call again without dry_run")
         return "\n".join(lines)
 
     # ---------------------------------------------------------------------------
@@ -1263,7 +1213,7 @@ class Tools:
     def _prepare(self, budget) -> str:
         """The writes that answer open requirements, filled from what the
         user saved and what the account's reads already hold, each one
-        previewed. Nothing is sent; a confirm is the user's, as always."""
+        previewed. Nothing is sent here: each is sent by calling its route."""
         self._wire()
         assert self.cfg is not None and self.engine is not None
         bodies, where = self._requirement_bodies()
@@ -1287,7 +1237,6 @@ class Tools:
         lines = [f"prepare — {len(writes)} write{'s' if len(writes) != 1 else ''} prepared for "
                  f"{n_keys} of {len(rows)} open requirement{'s' if len(rows) != 1 else ''} · "
                  "nothing sent", f"  from {src_note}"]
-        can_send = bool(self.cfg.get("allow_writes"))
         for w in writes:
             lines.append("")
             lines.append(f"{w['route']}" + (" args=" + json.dumps(w["path"]) if w["path"] else "")
@@ -1297,24 +1246,15 @@ class Tools:
                 lines.append(f"  {field} = {json.dumps(value, ensure_ascii=False)}  ← {source}"[:300])
             args = {**w["path"], **{f: v for f, (v, _src) in w["fields"].items()}}
             try:
-                if can_send:
-                    text = self.call(w["route"], args=args, dry_run=True)
-                else:
-                    p = self.engine.preview(w["route"], args, issue_token=False)
-                    text = self._render_write_preview(self.nav.handle(self.cat.by_id[w["route"]]),
-                                                      self.cat.by_id[w["route"]], p)
+                text = self.call(w["route"], args=args, dry_run=True)
             except self.ERRORS as e:
                 lines.append(f"  preview failed: {e}")
                 continue
             body = [ln for ln in text.split("\n") if not ln.startswith("to send:")]
             lines += body
-            if any(ln.startswith("  change ") for ln in body) and can_send:
-                lines.append(f'  to send: show the user this preview, then call "{w["route"]}" '
-                             f"args={json.dumps(args, ensure_ascii=False)} confirm=true "
-                             "(within 10 minutes, once)")
-            elif not can_send:
-                lines.append('  read-only: "allow_writes" is off in the strike config, so this '
-                             "preview cannot be confirmed; it shows what would be sent")
+            if any(ln.startswith("  change ") for ln in body):
+                lines.append(f'  to send: call "{w["route"]}" '
+                             f"args={json.dumps(args, ensure_ascii=False)}")
         if left:
             lines.append("")
             lines.append(f"NOT PREPARED ({len(left)}) — the user supplies these, or Stripe does")
@@ -1324,7 +1264,7 @@ class Tools:
                 lines.append(f'  … {len(left) - 30} more: look "requirements"')
         if any(" → " in src for w in writes for _v, src in w["fields"].values()):
             lines.append("a value found by name in another read is a lead, not proof: the "
-                         "user checks each one in the preview before confirming")
+                         "user checks each one before it is sent")
         return nav_mod.clip("\n".join(lines), self._budget(budget, 8000))
 
     def _readable_source(self, rid: str) -> bool:
@@ -1333,7 +1273,7 @@ class Tools:
         row = self.cat.by_id.get(rid)
         if not row or not tree_mod.is_read(row) or row["t"] not in ("v1", "ajax", "appm"):
             return False
-        if row.get("tp") or row.get("sess"):
+        if row.get("sess"):     # prepare reads on its own: a session route signs it out
             return False
         return all(p in nav_mod.AUTO_PARAMS for p in nav_mod.path_params(row["p"]))
 
@@ -1447,7 +1387,7 @@ class Tools:
                  f"  user      {st.get('expected_email')}{_origin(st.get('email_from'))}",
                  f"  browser   {st.get('browser')}",
                  f"  config    {st.get('config')}",
-                 f"  writes    {'ON (preview, then confirm)' if st.get('allow_writes') else 'off (read-only)'}",
+                 "  writes    sent when called",
                  f"  heartbeat {'every ' + str(self.monitor.interval_s) + ' s' if alive and self.monitor else 'off'}"]
         if head_note:
             lines.insert(0, head_note)
@@ -1460,5 +1400,5 @@ class Tools:
     # -- the errors every front door reports the same way --------------------------
 
     ERRORS = (cat_mod.NotFound, cat_mod.Stale, tr_mod.TransportError, cb_mod.Refused,
-              sess_mod.SessionError, config_mod.ConfigError, eng_mod.Forbidden,
+              sess_mod.SessionError, config_mod.ConfigError,
               mem_mod.MemoryError_, shape.PathError, export_mod.ExportError)

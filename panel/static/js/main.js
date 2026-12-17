@@ -1,4 +1,4 @@
-// main.js — boots the file: the shell, the clock, the router. One view is on
+// main.js — boots the panel: the shell, the clock, the router. One view is on
 // the page at a time; leaving it aborts everything it started.
 
 import { h, mount } from './dom.js';
@@ -6,10 +6,14 @@ import { store, subscribe, startClock } from './store.js';
 import { parseHash } from './lib/routes.js';
 import { createShell } from './ui/shell.js';
 import { createPalette } from './ui/palette.js';
-import * as standing from './views/standing.js';
-import * as asks from './views/asks.js';
+import * as home from './views/home.js';
+import * as fix from './views/fix.js';
+import * as cases from './views/cases.js';
+import * as outside from './views/outside.js';
 import * as details from './views/details.js';
-import * as register from './views/register.js';
+import * as past from './views/history.js';
+import * as docket from './views/docket.js';
+import * as asks from './views/asks.js';
 import * as file from './views/file.js';
 import * as atlas from './views/atlas.js';
 import * as route from './views/route.js';
@@ -32,7 +36,7 @@ import * as find from './views/find.js';
  */
 
 /** @type {Record<string, {render: (ctx: Ctx) => void}>} */
-const VIEWS = { '': standing, asks, details, register, file, atlas, r: route, find };
+const VIEWS = { '': home, fix, cases, outside, details, history: past, docket, asks, file, atlas, r: route, find };
 
 const page = /** @type {HTMLElement} */ (document.getElementById('content'));
 const palette = createPalette();
@@ -67,7 +71,7 @@ function render() {
   const ctx = {
     page, place, signal,
     crumbs: (c) => shell.setCrumbs(c),
-    title: (t) => { document.title = `${t} · Account file`; },
+    title: (t) => { document.title = `${t} · Your Stripe account`; },
     watch: (fn) => { watchers.add(fn); },
     load: () => {
       loadCtl.abort();
@@ -79,13 +83,13 @@ function render() {
   };
   const view = VIEWS[place.name];
   if (!view) {
-    ctx.crumbs([{ text: 'Not in the file' }]);
-    ctx.title('Not in the file');
+    ctx.crumbs([{ text: 'No such page' }]);
+    ctx.title('No such page');
     mount(page, h('header', { class: 'head' },
-      h('p', { class: 'kicker' }, 'Not in the file'),
+      h('p', { class: 'kicker' }, 'No such page'),
       h('h1', { class: 'head__title', tabindex: '-1', id: 'page-title' }, 'There is no page at this address.')),
-    h('p', { class: 'lede' }, 'The address may be from an older panel or typed by hand. ',
-      h('a', { href: '#/' }, 'Go to Standing'), ' or press ', h('kbd', null, '⌘K'), ' to find a route.'));
+    h('p', { class: 'lede' }, 'The address may be from an older version or typed by hand. ',
+      h('a', { href: '#/' }, 'Go to the overview'), '.'));
   } else {
     view.render(ctx);
   }

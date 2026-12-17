@@ -100,7 +100,6 @@ function findView(entry, onPick) {
 const DOC_SOURCE = /** @type {Record<string, string>} */ ({
   verified: 'The hand-checked document of a verified mutation.',
   captured: 'The document the Dashboard itself sent, as captured.',
-  defused: 'Defused: the signature kept, the selection replaced by { __typename }. Nothing resolves.',
   user: 'A document you supplied.',
 });
 

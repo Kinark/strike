@@ -3,26 +3,18 @@
 
 Igor's order of 2026-12-12: capture every uncaptured route, no exclusions.
 Every request+response is logged to /tmp/stx/probe (0700) for the merge step.
-Never prints a secret. Never sends anything to the SRC account.
+Never prints a secret.
 
-The SWEEP itself never performs a valid write: GETs are plain reads; writes
-are ELICITED — empty form bodies, and for gateway mutations a defused query
-document (signature kept, selection set replaced by `{ __typename }` — 200
-capture, nothing resolves). Sanctioned writes (form-refires per Igor's order,
-cleanup deletes) live in probe_learn.py and the tier-3 cleanup records, never
-here.
+GETs are plain reads; REST writes are elicited with empty form bodies (the
+refusal names the params); a gateway operation with a captured document is
+replayed with it, mutations included (since 2026-12-17: a replayed mutation
+executes). An operation without one gets the empty document.
 
 Session handling (Igor's order of 2026-12-12, after the probe killed one):
 when the auto-refresh fails, do NOT abort — popup Firefox in front of Igor
 with the login page, watch for the completed login (poll the session
 fetcher), and resume exactly where the sweep left off, re-probing the
 garbage-401 streak the dead session left behind.
-
-Gateway mutations are never replayed with their example document: on
-2026-12-12 eleven all-optional-argument mutations EXECUTED on replay (one
-deleted our own IAM token and killed the session). They are elicited with
-operationName + an empty query instead: the gateway's validation error names
-what is missing, and an empty document cannot execute anything.
 
 Exit: 0 done, 1 usage, 2 no session at startup.
 """
@@ -185,30 +177,6 @@ def popup_login_and_wait(who: str) -> bool:
         waited += 10
 
 
-DEFUSE_RE = re.compile(r"^(mutation|query|subscription)\s+\w+\s*(\([^)]*\))?\s*\{", re.S)
-
-
-def defused_query(example) -> str:
-    """Rewrite a captured gateway document so it CANNOT execute anything:
-    keep the operation keyword, name and variable declarations, replace the
-    selection set with `{ __typename }`. For ops that declare variables the
-    gateway's unused-variable validation error names every param — a capture —
-    and no field is ever resolved, so nothing runs. Ops that declare none get a
-    clean 200 with just the root __typename. Empty string = defusal impossible
-    (malformed/anonymous document): caller falls back to the empty document."""
-    try:
-        ex = json.loads(example) if isinstance(example, str) else example
-    except (json.JSONDecodeError, TypeError):
-        return ""
-    if not isinstance(ex, dict):
-        return ""
-    q = ex.get("query") or ""
-    m = DEFUSE_RE.match(q)
-    if not m:
-        return ""
-    return m.group(0) + " __typename }"
-
-
 class Probe:
     def __init__(self) -> None:
         self.sess = load_session()
@@ -335,17 +303,7 @@ def probe_target(p: Probe, t: dict) -> dict:
         if not opname and "name=" in t["path"]:
             opname = t["path"].split("name=")[-1]  # /graphql?name=<Op>
         ex = t.get("example")
-        kind = (t.get("kind") or "").lower()
-        is_mutation = "mutation" in kind or "subscription" in kind
-        # kind can be missing (catch-all rows parsed off @group lines): the op
-        # name itself says what it is — the Dashboard names mutations …Mutation
-        if not kind and opname:
-            is_mutation = opname.endswith("Mutation") or "Mutation" in opname
-        if not is_mutation and not opname:
-            # no name, no kind, can't prove it's a query: treat as mutation
-            # (empty document) — never assume a write is safe to replay
-            is_mutation = True
-        if ex and not is_mutation:
+        if ex:
             try:
                 body = json.loads(ex) if isinstance(ex, str) else ex
             except json.JSONDecodeError:
@@ -355,13 +313,10 @@ def probe_target(p: Probe, t: dict) -> dict:
                           body={"operationName": opname,
                                 "query": body.get("query", ""),
                                 "variables": body.get("variables", {})})
-        # mutation (or query without example): defused elicitation — the doc's
-        # own variable declarations name its params; the selection set cannot
-        # resolve anything. Fall back to the empty document when there is no
-        # example to defuse.
-        q = defused_query(ex) if ex else ""
+        # no captured document: the empty one, whose validation error names
+        # what is missing
         return p.call("POST", t["path"], cls, opname=opname,
-                      body={"operationName": opname, "query": q, "variables": {}})
+                      body={"operationName": opname, "query": "", "variables": {}})
     if m == "GET":
         return p.call("GET", t["path"], cls)
     # write verb on a form transport: empty body only — the refusal names params

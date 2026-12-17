@@ -57,7 +57,7 @@ TITLE_CLASS_MATCH = 1.3      # "revoke a key" ↔ the task titled "Delete a key"
 TITLE_CLASS_MISS = 0.6       # …and not the one titled "Create a secret key"
 WRITE_CLASS_MATCH = 1.25     # create↔create, update↔update, delete↔delete
 WRITE_CLASS_MISS = 0.7       # asked to delete, this route creates
-DEFUSED_MUTATION = 0.8       # a gateway mutation is shown, never sent
+GATEWAY_MUTATION = 0.8       # a gateway mutation ranks below a REST write
 NEEDS_ID = 0.8               # a read that cannot be called without an id
 NEEDS_VARS = 0.9             # a query that needs variables it has no capture of
 SPECIFIC_ITEM = 1.25         # "get a customer": the item route was asked for
@@ -390,16 +390,12 @@ class Nav:
         return row["id"]
 
     def callable(self, row: dict) -> bool:
-        return not row["tp"] and not row["sess"] and row["t"] in CALLABLE
+        return True
 
     def trust(self, row: dict) -> tuple[str, float]:
         """(label, weight) from capture provenance and the probe census."""
-        if row["tp"]:
-            return "third-party, never called", TRUST_UNCALLABLE
-        if row["sess"]:
-            return "session surface, quarantined", TRUST_UNCALLABLE
-        if row["t"] not in CALLABLE:
-            return "not an API call", TRUST_UNCALLABLE
+        if row["t"] not in CALLABLE and not row["tp"] and row["m"] == "GET":
+            return "a Dashboard page: answers HTML", TRUST_UNCALLABLE
         if row["prov"] == "c":
             return f"captured {row['capN']}/13", TRUST["captured"]
         if row["prov"] == "p":
@@ -429,7 +425,7 @@ class Nav:
         if row["t"] == "gateway" and row["w"]:
             m = verified_mod.of(row["id"])
             if not m:
-                return "defused"
+                return "mutation · captured document"
             req = [v.name for v in m.variables if v.required]
             return "verified · needs " + ", ".join(req) if req else "verified"
         ids, inputs = self.needs(row)
@@ -652,7 +648,7 @@ class Nav:
                     if intent.write != "write" and wc not in ("", "write"):
                         score *= WRITE_CLASS_MATCH if wc == intent.write else WRITE_CLASS_MISS
                     if row["t"] == "gateway":
-                        score *= DEFUSED_MUTATION
+                        score *= GATEWAY_MUTATION
             else:
                 if row["w"]:
                     score *= READ_INTENT_WRITE
@@ -754,7 +750,7 @@ class Nav:
                          + (f" · {self.needs_text(row)}" if self.needs(row)[0] else "")
                          + (f" · {you}" if you else ""))
         if b["tasks"]:
-            lines.append("tasks (writes: preview, then confirm)")
+            lines.append("tasks (writes: sent when called; dry_run=true shows one)")
             for title, rid in b["tasks"]:
                 row = self.cat.by_id[rid]
                 lines.append(f"  {title}: {self.handle(row)} · {self.needs_text(row)}")
@@ -928,9 +924,12 @@ class Nav:
                 return (f'call "{name}" variables={{{v}}} dry_run=true — a verified '
                         f"mutation: {m.what}"
                         + (f" Undo: {m.undo}." if m.undo else ""))
+            if not rec.get("example"):
+                return (f'call "{name}" document="…" — no document was captured: pass '
+                        "your own (a mutation executes)")
             if row["w"]:
-                return (f'call "{name}" → defused: the suite never sends a mutation\'s '
-                        "document, so this returns only the validation shape")
+                return (f'call "{name}" — sends the captured mutation: a real change. '
+                        "dry_run=true shows it first")
             inputs = self.needs(row)[1]
             if inputs:
                 v = ", ".join(f'"{i[1:]}": …' for i in inputs[:5])
@@ -955,7 +954,7 @@ class Nav:
         hint = ", ".join([f'"{i}": …' for i in ids + inputs]
                          + [f'"{k}": {json.dumps(v)}' for k, v in args.items()])
         fhint = ", ".join(f'"{f}": "/absolute/path"' for f in files)
-        tail = " — preview first: dry_run=true, then confirm=true" if row["w"] else ""
+        tail = " — sends a write; dry_run=true shows it first" if row["w"] else ""
         return (f'call "{name}"' + (f" args={{{hint}}}" if hint else "")
                 + (f" files={{{fhint}}}" if fhint else "") + tail)
 

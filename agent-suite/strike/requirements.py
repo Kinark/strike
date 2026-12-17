@@ -40,6 +40,28 @@ def to_field(dotted: str) -> str:
     return head + "".join(f"[{seg}]" for seg in rest)
 
 
+def upload_purpose(key: str) -> str:
+    """The upload purpose Stripe names for the document a requirement asks
+    for, or '' when the ask is not a document (from the published field docs)."""
+    k = re.sub(r"^person_[^.]+\.", "person.", key)
+    if re.search(r"(^|\.)documents\.", k):
+        return "account_requirement"
+    if re.search(r"(^|\.)verification\.(additional_)?document(\.|$)", k):
+        return "additional_verification" if k.startswith("company.") else "identity_document"
+    return ""
+
+
+def file_field(field: str) -> tuple[str, bool]:
+    """(the form field that takes an uploaded file's id, whether it is a list)
+    for a document requirement's field: `…[document]` takes it as its front,
+    `…[files]` as a list."""
+    if field.endswith("[files]"):
+        return field, True
+    if field.endswith(("[front]", "[back]")):
+        return field, False
+    return field + "[front]", False
+
+
 def target_for(key: str) -> dict:
     """Where a requirement key is answered: route, path args, form field."""
     m = INTERVENTION_KEY.match(key)

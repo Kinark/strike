@@ -79,7 +79,7 @@ def _all_tool_specs() -> list[dict]:
             },
         },
         # MCP defaults: readOnly false, destructive true, idempotent false,
-        # openWorld true — only what differs is stated
+        # openWorld true — only what differs from the defaults is stated
         "annotations": {"readOnlyHint": True, "openWorldHint": False},
     }
     look = {
@@ -119,10 +119,9 @@ def _all_tool_specs() -> list[dict]:
             "account's own path parameter are handled. Returns status, liveness "
             "(live / TEST) and an outline; the body is stored as rN — read it "
             "with look \"rN.<path>\", don't re-call. Says what changed since the "
-            "last same request. A write needs the user's config opt-in, then "
-            "dry_run=true (show the preview), then confirm=true with the same "
-            "arguments; it is sent once. Gateway mutations are sent only when "
-            "hand-verified (their card says so; the rest are defused). "
+            "last same request. A write is sent on the call, once (dry_run=true "
+            "only shows it); a gateway mutation sends its captured document, or "
+            "its hand-checked one when listed. "
             "\"start\" runs the 96 curated reads (~35 s; \"start/<branch>\" one branch) "
             "with findings and what changed. \"prepare\" previews the writes that "
             "answer open requirements, filled from known values; sends nothing. "
@@ -141,13 +140,12 @@ def _all_tool_specs() -> list[dict]:
                                           "local path, e.g. {\"file\": \"/abs/doc.pdf\"}; "
                                           "only POST /v1/files takes them")},
                 "document": {"type": "string",
-                             "description": "a GraphQL query document (queries only)"},
+                             "description": ("a GraphQL document to send instead of the "
+                                             "captured one; needed where none was captured")},
                 "pick": {"type": "string",
                          "description": "return this path of the body instead of the outline"},
                 "dry_run": {"type": "boolean",
                             "description": "build and show the exact request without sending"},
-                "confirm": {"type": "boolean",
-                            "description": "send a write after its dry_run preview"},
                 "pages": {"type": "integer", "minimum": 1, "maximum": 100,
                           "description": "follow the list's cursor for up to this many pages"},
                 "each": {"type": "object",
@@ -418,7 +416,7 @@ class Server:
         if name == "call":
             return t.call(a.get("route", ""), args=a.get("args"),
                           variables=a.get("variables"), document=a.get("document"),
-                          dry_run=bool(a.get("dry_run")), confirm=bool(a.get("confirm")),
+                          dry_run=bool(a.get("dry_run")),
                           pick=a.get("pick"), budget=a.get("budget"),
                           files=a.get("files"), pages=a.get("pages"),
                           each=a.get("each"), progress=progress)

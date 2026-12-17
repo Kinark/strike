@@ -1,6 +1,6 @@
 // form.js — a write as a form, generated from the route's own parameters and
 // started from what is live, so the owner edits values instead of retyping
-// them. Only what changed travels to the review; the server diffs again.
+// them. Only what changed is sent; the server diffs again against the live object.
 
 import { h, mount, icon, renderInFrames } from '../dom.js';
 import { store, refresh } from '../store.js';
@@ -9,7 +9,7 @@ import { groupFields, fieldLabel, collectArgs, fieldText, fieldProblem } from '.
 import { routeHash } from '../lib/routes.js';
 import { fmtAge, humanize, plural, scalarText } from '../lib/format.js';
 import { button, note } from './parts.js';
-import { openReview } from './review.js';
+import { sendChange } from './review.js';
 
 /** @typedef {import('../types.js').Node} Node */
 /** @typedef {import('../types.js').Field} Field */
@@ -179,7 +179,7 @@ export function writeForm(node, placeArgs, o) {
         h('option', { value: 'true', selected: values[f.n] === 'true' }, 'true'),
         h('option', { value: 'false', selected: values[f.n] === 'false' }, 'false'));
     }
-    if (f.list || f.ty === 'map' || LONG_TEXT.test(f.n)) {
+    if (f.list || f.ty === 'map' || f.long || LONG_TEXT.test(f.n)) {
       return h('textarea', { ...common, class: 'input input--area', rows: '3', value: values[f.n] });
     }
     return h('input', {
@@ -317,7 +317,7 @@ export function writeForm(node, placeArgs, o) {
   const countEl = h('span', { class: 'form__count', role: 'status' });
   const discardBtn = button({ variant: 'quiet', label: 'Discard my changes', onclick: discard });
   const isDelete = route.kind === 'delete';
-  const reviewBtn = button({ variant: isDelete ? 'danger' : 'primary', label: 'Review the request', type: 'submit' });
+  const reviewBtn = button({ variant: isDelete ? 'danger' : 'primary', label: isDelete ? 'Delete it' : 'Send it', type: 'submit' });
   function onChange() {
     saveDraft();
     const n = changed().length + custom.filter(([k, v]) => k.trim() && v !== '').length;
@@ -347,7 +347,7 @@ export function writeForm(node, placeArgs, o) {
       }
       const bad = changed().map((n) => fields.find((f) => f.n === n)).filter((f) => f && problemOf(f));
       if (bad.length) {
-        countEl.textContent = `${plural(bad.length, 'field')} to fix before review`;
+        countEl.textContent = `${plural(bad.length, 'field')} to fix before sending`;
         const first = bad[0];
         if (first) /** @type {HTMLElement | null} */ (formEl.querySelector(`[name="${CSS.escape(first.n)}"]`))?.focus();
         return;
@@ -358,7 +358,7 @@ export function writeForm(node, placeArgs, o) {
       for (const n of names) send[n] = values[n];
       const clears = new Set([...names].filter((n) => values[n] === '' && initial[n] !== ''));
       const args = { ...pathArgs, ...collectArgs(fields, send, custom, clears) };
-      openReview({ node, args, onDone: o.reload, opener: reviewBtn });
+      sendChange({ node, args, onDone: o.reload, opener: reviewBtn });
     },
   },
   pathBox, source,

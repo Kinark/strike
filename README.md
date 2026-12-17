@@ -41,7 +41,7 @@ writes deliberate.
 |---|---|---|
 | **Portal** | A static docs site covering all 5,219 routes. Each route shows its auth, parameters, response shape, permissions, where its data comes from, and a ready-to-adapt `curl`. Both of the Dashboard's GraphQL schemas are included, along with a coverage report comparing the Dashboard with Stripe's published API. No server and no network needed: it opens from disk. | [`portal/`](portal/README.md) → built into `public/` |
 | **Agent suite** | An MCP server, a CLI and a skill. Together they let an agent find the right route among 5,219, call it with the session handled automatically, and work with large answers without pasting them into its context. It is packaged as a Claude Code plugin, and any MCP client can use it. | [`agent-suite/`](agent-suite/README.md) |
-| **Account panel** | A local web app that keeps your account as one file. It opens on where the account stands and what Stripe is asking for, and every finding cites the answer it came from. All 5,219 routes are browsable, and every write is a form whose exact request you review before it is sent. | [`panel/`](panel/README.md) |
+| **Account panel** | A local web app for an account's owner, written for someone who has never heard the word API. It says in plain words what is going on (payments taken while payouts are stopped, a "required action" nobody can do, a support loop), checks everything Stripe holds about the business against itself so it can all be fixed in one go, drafts the one message worth sending, and lists where to complain outside Stripe for the account's country. Every change is shown before it is sent. The raw answers and all 5,219 routes stay one click away, under the hood. | [`panel/`](panel/README.md) |
 
 All three run on one engine (`agent-suite/strike/`). It owns the session, the route
 catalog, the rate limit and every safety check, so the three front ends cannot drift
@@ -145,14 +145,16 @@ config file; see the [agent suite README](agent-suite/README.md#setup).
 ### The account panel
 
 ```sh
-python3 -I panel/server.py                  # http://127.0.0.1:8765, read-only
-python3 -I panel/server.py --allow-writes   # reviewed requests may be sent
+python3 -I panel/server.py                  # http://127.0.0.1:8765
 ```
 
 It reads the same config and the same browser login as the suite. It needs to know
-the account: run any suite call once, or set `account_id`. On a fresh start it reads
-the twelve branches every account has (96 reads, about 30 s). After that, nothing is
-read without a click. See the [panel README](panel/README.md).
+the account: run any suite call once, or set `account_id`. On a fresh start it checks
+the account once: ten reads, then one per support case (about 15 s). After that,
+nothing is read without a click. It also writes: a change to your information, a
+document Stripe asked for (uploaded and attached in one step), and a reply in a
+support case, each sent when you press its button. See the
+[panel README](panel/README.md).
 
 ## Working with the agent suite
 
@@ -197,6 +199,8 @@ them the same way.
 - One route lives on another host: `POST /v1/files` (on `files.stripe.com`) is the only
   multipart upload. Every other route that wants a document takes the `file_…` id it
   returns.
+- A few Dashboard routes sit outside all of these (`/conversations/api/…`, and 27
+  pages that answer HTML). They are called too, with the cookie and csrf only.
 
 **The auth matrix.**
 
@@ -205,6 +209,7 @@ them the same way.
 | `/v1/*` | `Authorization: Bearer <session key>` + `x-stripe-csrf-token` |
 | `/ajax/*` | the session cookie + csrf |
 | gateway | the session cookie + the literal header `Authorization: STRIPE-V2-SIG` + `Session-Key`, csrf, `Stripe-Account`, `Stripe-Context`, and Stripe's internal `Stripe-Version` |
+| any other Dashboard path | the session cookie + csrf, no session key (assumed from how the Dashboard calls them; not measured) |
 
 The gateway answers `no_version_specified` without its version header. `/v1` and
 `/ajax` refuse the gateway's internal version, so the two use different versions.
@@ -221,37 +226,35 @@ session expired. strike then fetches a new one and retries once.
 
 **Pacing.** One shared clock allows 3 requests per second across every transport, and
 interactive calls go ahead of bulk reads. A 429 pauses the clock for its `Retry-After`.
-After that, a read is retried; a write never is.
+After that the request is retried, a write like a read.
 
 ## Safety
 
-The defaults assume a live account with real money in it.
+Writes are not gated: a write is sent when it is called (an agent's `call`, the
+panel's button). There is no opt-in switch and no confirmation step, with one exception
+in the panel: it asks before sending again what it sent in the last ten minutes.
 
-- **Read-only by default.** Writes are allowed only when `allow_writes: true` is set
-  in a config file. A plugin setting or environment variable cannot turn them on. The
-  panel has its own switch, `--allow-writes`, and one never turns on the other.
-- **Every write is previewed, then confirmed.** The preview re-reads the object it
-  edits, shows only what would change, and shows the exact request. A confirm must
-  repeat the same route and arguments within 10 minutes. It is refused if the request
-  differs in any byte from what was shown, and it works only once.
-- **An interlock in the transport.** A write can leave only if a confirm armed it for
-  that exact method, path, body and files. No code path sends a write that was not
-  previewed.
-- **A write is sent once.** It is never retried. If a write times out or gets a 5xx, it
-  is reported as *unsure*, with the read that shows whether it landed.
-- **GraphQL mutations are never replayed.** Replaying a captured mutation document
-  executes it. So mutations go out *defused*: the signature is kept, the selection is
-  reduced to `{ __typename }`, and nothing resolves. The one exception is a short,
-  checked-in list of **verified mutations** (two today, in
-  `agent-suite/strike/verified.py`): each has a document written and checked by hand
-  against the Dashboard's schema, sends only the variables it declares, and goes
-  through the same preview and confirm as a REST write. The panel also asks for the
-  id of the object it acts on to be typed. A user-supplied document that holds a
-  mutation is refused.
-- **Some routes are never called.** The 12 session routes are catalogued and never
-  called, because calling one kills the session. Routes on third-party hosts are
-  catalogued and never called either. Credentials go only to `dashboard.stripe.com` and
-  `files.stripe.com`.
+- **A preview is there when you want one.** `dry_run: true` (agents) shows the exact
+  request and, beside a fresh read of the object it edits, what would change. A write
+  sends every value it is given.
+- **A write retries like a read.** A 429, a 5xx or a timeout is sent again, up to three
+  attempts; a retried send can land twice. The panel shows which attempt a slow send is
+  on and why, and "Stop waiting" ends the attempts (one already out is not recalled).
+- **The panel asks before a repeat.** The engine remembers what it sent for ten minutes.
+  The same request pressed again is held when the first landed, never got an answer or
+  is still on its way, and the page says which ("You sent this same message 40 seconds
+  ago and Stripe took it") with "Leave it" and "Send it again". What Stripe refused is
+  not a repeat. An agent's `call` is not held.
+- **GraphQL mutations send their captured document.** Replaying a captured mutation
+  executes it, so a mutation is a real change when called. A short, checked-in list of
+  **verified mutations** (two today, in `agent-suite/strike/verified.py`) sends a
+  document written and checked by hand instead, with only the variables it declares.
+  Seven gateway addresses have no captured document (the gateway's own, and operations
+  seen only by name): they send the document you pass.
+- **Every route is callable.** The 12 session routes are called like any other; one can
+  sign the session out, and the next call fetches a fresh one. Routes on third-party
+  hosts go to their own host with no Stripe credentials: credentials go only to
+  `dashboard.stripe.com` and `files.stripe.com`. Scans skip both kinds.
 - **Secrets stay put.** Session keys, cookies and csrf tokens exist only in the session
   directory (0600) and in request headers. They never appear in a preview, a stored
   answer or a log. Secret values inside Stripe's own answers, such as API keys, are
@@ -269,7 +272,8 @@ The map was assembled from five sources:
 4. **Stripe's published OpenAPI spec**, in both its SDK and public copies.
 5. **A probe census** (2026-12-12) of every route the captures never saw. Each route
    was called so that its answer documents it, even when the answer is a refusal naming
-   the required parameters. Gateway mutations were sent defused (see Safety).
+   the required parameters. Gateway mutations were sent defused then; the census tools now
+   replay them as captured.
 
 Response field types are taken from the best source available, in this order: captured
 responses, then the Dashboard's GraphQL schema, then the published spec, then pooled
@@ -314,7 +318,8 @@ agent-suite/
   tests/         the engine's tests (no network, no real browser)
 panel/           the account panel: a local server and a dependency-free page
 tools/           the build: parse, scrub, gate, index; the probe tools
-CLAUDE.md        the decisions of record: what was measured, decided and why
+CLAUDE.md        the rules for working in this repo
+docs/            the decisions of record: what was measured, decided and why
 ```
 
 ## Development
@@ -328,7 +333,7 @@ pnpm check     # every test suite and linter
 pnpm build     # regenerate public/ and agent-suite/data (needs the private foundation)
 ```
 
-**`pnpm check`** runs the engine's 405 tests, the panel server's 24, the portal's
+**`pnpm check`** runs the engine's 449 tests, the panel server's 28, the portal's
 and panel's JavaScript tests and linters, and the panel's type check. The engine's tests never touch the network, a real browser, the
 Keychain or your session: `agent-suite/tests/_guard.py` replaces every way out with a
 hard failure.
@@ -339,9 +344,9 @@ link graph. Two builds in a row give byte-identical output, and every stage is g
 Without the foundation, use the checked-in `public/` and `agent-suite/data/`.
 
 Each deliverable's README covers its internals: [portal](portal/README.md),
-[agent suite](agent-suite/README.md), [panel](panel/README.md). `CLAUDE.md` records
-every decision with the measurement behind it. Read it before changing the build, the
-transport or the safety checks.
+[agent suite](agent-suite/README.md), [panel](panel/README.md). `CLAUDE.md` holds
+the rules, and [`docs/decisions/`](docs/decisions) records every decision with the
+measurement behind it. Read the one for the part you are changing.
 
 ## Limits
 
@@ -354,8 +359,15 @@ transport or the safety checks.
   (Firefox). Windows is not supported.
 - **The panel** has been driven in Chrome, Firefox and WebKit (Safari's engine, run by
   Playwright; not the Safari app), with an automated accessibility check (axe) but no
-  live screen-reader pass. Its writes, uploads and verified mutations are proven on a
-  fake wire only: no write has been sent from it to a live account.
+  live screen-reader pass. Its writes, uploads, verified mutations, case replies and
+  attached documents are proven on a fake wire only: no write has been sent from it to
+  a live account. Its plain pages (2026-12-16, replies and documents 2026-12-17) were
+  driven in Chrome only.
+- **The panel's reading of support cases** is a set of rules over the wording of
+  replies, in English with a few Portuguese and Spanish phrases. It states what the
+  record shows (who wrote last, which replies ask for nothing), never why. The list of
+  places to complain was read from each body's own site on 2026-12-16 and is not legal
+  advice.
 
 ## License
 

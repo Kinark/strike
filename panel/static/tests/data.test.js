@@ -160,7 +160,7 @@ test('read words, tones and why a route is not called', () => {
   assert.equal(statusTone(404), 'quiet');
   assert.equal(statusTone(500), 'bad');
   assert.equal(statusTone(0, 'boom'), 'bad');
-  for (const kind of ['page', 'external', 'session']) assert.ok(notCalledWhy(kind).length > 20, kind);
+  for (const kind of ['page']) assert.ok(notCalledWhy(kind).length > 20, kind);
   for (const kind of ['read', 'write', 'delete', 'upload']) assert.equal(notCalledWhy(kind), '', kind);
 });
 
@@ -190,6 +190,6 @@ test('readingFacts: facts about the reads leave the docket, counted with their f
   assert.deepEqual(counts, { refused: 3, unrouted: 1, gated: 1, failed: 1, errors: 3 });
 });
 
-test('the gateway itself is listed, never called', () => {
-  assert.match(notCalledWhy('gateway'), /own address/);
+test('the gateway itself is called like any write: nothing says it cannot be', () => {
+  assert.equal(notCalledWhy('gateway'), '');
 });

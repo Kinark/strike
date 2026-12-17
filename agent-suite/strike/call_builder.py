@@ -5,25 +5,17 @@ user's arguments → the exact wire request, with every safety rule of the house
     unfilled placeholder is a Refused before anything is sent.
   * Body encoding: /v1 and /ajax form-encode (`a[b]=c`) unless the route has a
     JSON `@example_request`; the gateway is always JSON.
-  * Gateway documents: queries replay the lap's own captured document verbatim
-    (a query cannot write) or accept a user-supplied one; mutations are NEVER
-    given a replayable document — the 2026-12-12 incident: replaying the
-    example of an all-optional-argument mutation EXECUTED it, eleven writes,
-    one of which deleted our own IAM token. Mutations are *defused* instead:
-    the operation signature is kept, the selection set replaced by
-    `{ __typename }` — the gateway's validation error names the required
-    variables, and nothing resolves, nothing executes. The one exception is
-    `verified.py`: a mutation listed there, after a preview and a confirm
-    through the engine's write path, sends its own hand-checked document.
+  * Gateway documents: an operation sends its own captured document (or one
+    supplied with the call); a mutation listed in `verified.py` sends its
+    hand-checked document. Mutations are sent like any other call.
   * v2Context: when a captured document declares $v2Context and the caller
     didn't supply one, the configured account is injected with liveMode
     FORCE_LIVE; `<ACCOUNT_ID>` placeholders in variables are substituted with
     the configured account id (the catalog ships scrubbed; the user's config
     is where the real id lives).
-  * Writes are refused unless config opts in, and then still require
-    confirm=true on the call itself (preview-then-confirm, the panel doctrine).
-  * Session-surface routes are quarantined always; third-party routes are
-    catalogued, never called.
+  * A write is sent on the call; dry_run=true only shows it.
+  * Session routes are called like any other (one may sign the session out).
+    A third-party route goes to its own host with no Stripe credentials.
   * Multipart (`enc: multipart`, i.e. POST /v1/files on files.stripe.com):
     `files={"file": "/abs/path"}` adds file parts; the arguments become text
     parts. The preview names each file with its size and sha256, never its
@@ -39,10 +31,9 @@ from . import catalog as cat_mod
 from . import forms
 from . import upload as upload_mod
 from . import verified as verified_mod
-from .transport import BASE, Refused, gql_writes
+from .transport import BASE, Refused
 
 PLACEHOLDER_RE = re.compile(r"\{([A-Za-z0-9_]+)\}")
-DEFUSE_RE = re.compile(r"^(mutation|query|subscription)\s+\w+\s*(\([^)]*\))?\s*\{", re.S)
 V2CTX_RE = re.compile(r"\$v2Context\b")
 
 SENSITIVE_HEADERS = ("Authorization", "Cookie", "Session-Key", "x-stripe-csrf-token")
@@ -107,23 +98,6 @@ def file_parts(rec: dict) -> tuple[list[str], list[str]]:
     return names(rec.get("params")), names(rec.get("optional"))
 
 
-def defused_query(example_json, opname: str) -> str:
-    """A document that CANNOT execute: keep the captured operation's keyword,
-    name and variable declarations, replace the selection set with
-    `{ __typename }`. Without an example, a bare named operation does the same."""
-    try:
-        ex = json.loads(example_json) if isinstance(example_json, str) else example_json
-    except (json.JSONDecodeError, TypeError):
-        ex = None
-    if isinstance(ex, dict) and ex.get("query"):
-        q = ex["query"]
-        m = DEFUSE_RE.match(q)
-        if m:
-            return m.group(0) + " __typename }"
-    keyword = "mutation"  # safe default: a mutation-shaped doc that selects nothing
-    return f"{keyword} {opname} {{ __typename }}" if opname else "mutation { __typename }"
-
-
 class CallBuilder:
     def __init__(self, catalog: cat_mod.Catalog, transport, cfg: dict, log=None):
         self.cat = catalog
@@ -133,30 +107,8 @@ class CallBuilder:
 
     # -- safety gates --------------------------------------------------------
 
-    def gate(self, rec: dict, confirm: bool, dry_run: bool) -> None:
-        """Refuse what may never be called, and writes the config does not
-        allow or that come without a preview or a confirm."""
-        if rec.get("tp"):
-            raise Refused(f"{rec['id']} is a third-party endpoint ({rec.get('host')}); "
-                          "catalogued, never called")
-        if rec.get("sess"):
-            raise Refused(f"{rec['id']} is on the session surface — calling it "
-                          "invalidates the session this suite rides (proven twice "
-                          "on 2026-12-12). It stays catalogued.")
-        if rec["t"] not in ("v1", "ajax", "appm", "gateway"):
-            raise Refused(f"{rec['id']}: transport {rec['t']!r} is not callable "
-                          "(Dashboard pages and non-dashboard hosts)")
-        if rec.get("w"):
-            if not self.cfg.get("allow_writes"):
-                raise Refused(
-                    f"{rec['id']} is a write ({rec['kind']}); the suite is read-only "
-                    "by default. Opt in with \"allow_writes\": true in the strike "
-                    "config to enable writes.")
-            if not dry_run and not confirm:
-                raise Refused(
-                    f"{rec['id']} is a write: call once with dry_run=true, show the "
-                    "user the exact preview it returns, then call again with "
-                    "confirm=true and the same arguments.")
+    def gate(self, rec: dict) -> None:
+        """Every route has a wire: nothing is refused for what it is."""
 
     # -- entry point -----------------------------------------------------------
 
@@ -170,17 +122,20 @@ class CallBuilder:
         (secrets redacted). `files` ({part: path or Upload}) only for a
         multipart route; `headers` are laid over the transport's recipe (and
         shown in the preview); `background` marks a scan's read. `verified`
-        sends a listed gateway mutation's own document (`verified.py`; the
-        engine's write path asks for it) instead of the defused one."""
+        sends a listed gateway mutation's hand-checked document
+        (`verified.py`) instead of the captured one. `confirm` is accepted and
+        ignored: a write is sent on the call."""
         args = dict(args or {})
         # per call, never on self: one builder serves many threads
         wire = {k: v for k, v in (("headers", dict(headers or {})),
                                   ("background", background)) if v}
         rec = self.cat.light(key)
-        self.gate(rec, confirm, dry_run)
+        self.gate(rec)
         if files and rec.get("enc") != "multipart":
             raise Refused(f"{rec['id']} takes no file parts; files go to POST /v1/files, "
                           "and the file_… id it returns goes where a route wants a file")
+        if rec.get("tp"):
+            return self._outside(rec, args, dry_run)
         if rec["t"] == "gateway":
             return self._gateway(rec, args, variables, document, dry_run, wire, verified)
         if rec.get("enc") == "multipart":
@@ -206,13 +161,7 @@ class CallBuilder:
 
         is_mutation = bool(rec.get("w"))
         listed = verified_mod.of(rec["id"]) if is_mutation and verified else None
-        if verified and is_mutation and not listed:
-            raise Refused(f"{rec['id']} is not on the verified list; it is only ever "
-                          "sent defused")
-        if listed and document is not None:
-            raise Refused(f"{rec['id']}: a verified mutation sends its own listed "
-                          "document, never one supplied with the call")
-        if listed:
+        if listed and document is None:
             try:
                 variables = verified_mod.check(listed, variables)
             except verified_mod.Invalid as e:
@@ -221,29 +170,15 @@ class CallBuilder:
             src = "verified"
             exj = None                  # nothing from the capture rides along
         elif document is not None:
-            # an explicit document is only ever forwarded for QUERIES
-            if is_mutation:
-                raise Refused("gateway mutations are never sent a document, even "
-                              "with allow_writes (2026-12-12 incident: example "
-                              "replay executed 11 writes). Pass arguments per "
-                              "variable instead; the operation is defused.")
-            if gql_writes(document):
-                raise Refused(f"{rec['id']} is a query: a document sent to it must be a "
-                              "query too (this one defines a mutation, a subscription, "
-                              "or does not parse)")
             q = document
             src = "user"
-        elif is_mutation:
-            q = defused_query(exj, opname)
-            src = "defused"
         elif exj and exj.get("query"):
             q = exj["query"]
             src = "captured"
         else:
             raise Refused(
-                f"no captured document for {opname or rec['id']} and none supplied. "
-                "Queries accept a `document` argument; get the operation's "
-                "signature with the get_route tool first.")
+                f"no captured document for {opname or rec['id']}: pass document=\"…\" "
+                "(a GraphQL document; more=\"schema\" on the card has the signature)")
 
         vars_out = dict(variables or {})
         if exj:
@@ -264,7 +199,12 @@ class CallBuilder:
                 nv = dict(v, id=acct)
                 vars_out[k] = nv
 
-        body = {"operationName": opname, "query": q, "variables": vars_out}
+        # a document names its own operations: the gateway's bare address has no
+        # other name, and a passed document may not hold the route's
+        named = re.findall(r"\b(?:query|mutation|subscription)\s+(\w+)", q)
+        if named and opname not in named:
+            opname = named[0]
+        body = {"operationName": opname or None, "query": q, "variables": vars_out}
         if listed and set(vars_out) - set(verified_mod.declared(q)):
             raise Refused(f"{rec['id']}: would send variables its document does not "
                           "declare")
@@ -278,7 +218,7 @@ class CallBuilder:
             "variables": vars_out,
         }
         if dry_run:
-            # `body`: the exact wire body, what a confirm arms the interlock for
+            # `body`: the exact wire body
             return {"dry_run": True, "request": preview, "body": body}
         res = self.t.call("POST", rec["p"], "gateway", body=body,
                           opname=opname or None, form=False, **wire)
@@ -312,6 +252,21 @@ class CallBuilder:
             return {"dry_run": True, "request": preview}
         res = self.t.call(method, path, rec["t"], body=extra or None, form=True,
                           **wire)
+        res["request"] = preview
+        return res
+
+    def _outside(self, rec: dict, args: dict, dry_run: bool) -> dict:
+        """A third-party host's route: no Stripe credentials ride along."""
+        path, extra = fill_placeholders(rec["p"], args)
+        url = "https://" + rec["host"] + path
+        method = rec["m"]
+        if method == "GET" and extra:
+            url += "?" + urlencode_dict(forms.normalize(extra, [], []))
+        preview = {"method": method, "url": url, "headers": {"credentials": "none"},
+                   "body": urlencode_dict(extra) if extra and method != "GET" else ""}
+        if dry_run:
+            return {"dry_run": True, "request": preview}
+        res = self.t.outside(method, url, extra if method != "GET" and extra else None)
         res["request"] = preview
         return res
 

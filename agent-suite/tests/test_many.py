@@ -118,7 +118,7 @@ _OPEN: list = []
 
 
 def tools_on(tmp: str, wire: Wire) -> tools_mod.Tools:
-    cfg = {"account_id": ACCT, "allow_writes": False, "session": {"dir": tmp},
+    cfg = {"account_id": ACCT, "session": {"dir": tmp},
            "stripe_version_v1": "2025-06-30.basil",
            "stripe_version_gateway": "2026-12-02-19.internal"}
     t = tools_mod.Tools(cfg=cfg, transport=wire,

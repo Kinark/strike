@@ -674,8 +674,7 @@ class SessionManager:
                "account_id": self.cfg.get("account_id") or "not known yet (learned at the first call)",
                "account_from": origin.get("account_id", "file"),
                "expected_email": self.cfg.get("expected_email") or "the first login (then remembered)",
-               "email_from": origin.get("expected_email", "file"),
-               "allow_writes": bool(self.cfg.get("allow_writes"))}
+               "email_from": origin.get("expected_email", "file")}
         try:
             s = self._load_disk()
         except Exception:  # noqa: BLE001 — status never fails

@@ -353,6 +353,6 @@ def requirements_text(bodies: dict[str, dict | None], where: dict[str, str], nav
     if any(not r["future"] and r["target"].get("field") for r in rows):
         lines.append('call "prepare" fills what the reads above already hold and previews '
                      "the writes (nothing is sent); what it cannot fill, it says why")
-    lines.append("a write here is previewed first (dry_run), then confirmed; read the "
-                 "value source before passing it")
+    lines.append("a write here is sent when called (dry_run=true only shows it); read "
+                 "the value source before passing it")
     return "\n".join(lines)

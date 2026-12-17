@@ -1,5 +1,5 @@
 {
-  "//": "Optional. strike runs without any config file: the browser is found (the one you are logged in to the Dashboard with, your default browser first), the first login is remembered as the expected user, and the account is found at the first call when that login has one. Write a file only to pin something: copy this to ~/.config/strike/config.json (if you made that directory), to agent-suite/local/config.json (gitignored), or point STRIKE_CONFIG at it, and keep only the keys you need. The Claude Code plugin's settings (browser, account, email) override the file. browser: auto, or a browser's name: firefox, safari, chrome, chromium, brave, edge, arc, vivaldi, opera, opera-gx, or one built on Firefox (zen, librewolf, …). Leave session.dir out to keep the session in /tmp/strike-<uid>/session. allow_writes opens writes for agents (each one still previewed and confirmed); it is only ever set here, never by a plugin setting.",
+  "//": "Optional. strike runs without any config file: the browser is found (the one you are logged in to the Dashboard with, your default browser first), the first login is remembered as the expected user, and the account is found at the first call when that login has one. Write a file only to pin something: copy this to ~/.config/strike/config.json (if you made that directory), to agent-suite/local/config.json (gitignored), or point STRIKE_CONFIG at it, and keep only the keys you need. The Claude Code plugin's settings (browser, account, email) override the file. browser: auto, or a browser's name: firefox, safari, chrome, chromium, brave, edge, arc, vivaldi, opera, opera-gx, or one built on Firefox (zen, librewolf, …). Leave session.dir out to keep the session in /tmp/strike-<uid>/session.",
   "account_id": "<ACCOUNT_ID>",
   "label": "My business",
   "expected_email": "you@example.com",
@@ -7,6 +7,5 @@
   "accounts": [],
   "stripe_version_v1": "2025-06-30.basil",
   "stripe_version_gateway": "2026-12-02-19.internal",
-  "login_wall_timeout_s": 300,
-  "allow_writes": false
+  "login_wall_timeout_s": 300
 }

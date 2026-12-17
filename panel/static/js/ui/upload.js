@@ -1,14 +1,13 @@
 // upload.js — the one route that takes a file (POST /v1/files on
-// files.stripe.com). The page picks the file; the server reads its bytes once,
-// previews the multipart request with the file's digest, and the confirm sends
-// exactly those bytes. Every route that wants a document takes the file_… id
+// files.stripe.com). The page picks the file; the server reads its bytes once
+// and sends them. Every route that wants a document takes the file_… id
 // this answers.
 
 import { h, mount, icon } from '../dom.js';
 import { collectArgs, fieldLabel, fieldProblem } from '../lib/data.js';
 import { fmtBytes, humanize } from '../lib/format.js';
 import { button, note } from './parts.js';
-import { openReview } from './review.js';
+import { sendChange } from './review.js';
 
 /** @typedef {import('../types.js').Node} Node */
 /** @typedef {import('../types.js').Field} Field */
@@ -26,33 +25,27 @@ const PURPOSE_SAYS = /** @type {Record<string, string>} */ ({
   dispute_evidence: 'Evidence for a dispute.',
 });
 
-/** @param {Node} node @param {Args} placeArgs @param {{onDone: () => void}} o */
-export function uploadForm(node, placeArgs, o) {
-  const fileField = node.form.fields.find((f) => f.n === 'file');
-  const purpose = node.form.fields.find((f) => f.n === 'purpose');
-  const rest = node.form.fields.filter((f) => f !== fileField && f !== purpose);
+/** One file, chosen in the dialog or dropped on the box: the hidden input, its
+ *  box, and the file picked so far. `onPick` runs on every pick.
+ *  @param {string} id @param {() => void} onPick */
+export function filePick(id, onPick) {
   /** @type {File | null} */
   let picked = null;
-  /** @type {Record<string, string>} */
-  const values = {};
-  const start = typeof placeArgs.purpose === 'string' ? placeArgs.purpose : '';
-
-  const fileInput = /** @type {HTMLInputElement} */ (h('input', {
-    type: 'file', id: 'up-file', class: 'drop__input', required: true, 'aria-describedby': 'up-file-hint',
+  const input = /** @type {HTMLInputElement} */ (h('input', {
+    type: 'file', id, class: 'drop__input', required: true, 'aria-describedby': `${id}-hint`,
   }));
-  const fileSays = h('p', { class: 'drop__says', id: 'up-file-hint' });
-  const drop = h('label', { class: 'drop', for: 'up-file' },
-    icon('file'), h('span', { class: 'drop__cta' }, 'Choose a file'), fileSays);
-  const sayFile = () => {
+  const says = h('p', { class: 'drop__says', id: `${id}-hint` });
+  const drop = h('label', { class: 'drop', for: id }, icon('file'), h('span', { class: 'drop__cta' }, 'Choose a file'), says);
+  const say = () => {
     drop.dataset.picked = String(!!picked);
     drop.dataset.problem = String(!!picked && picked.size > MAX_BYTES);
-    mount(fileSays, picked
+    mount(says, picked
       ? [h('span', { class: 'mono' }, picked.name), ` · ${picked.type || 'type from its name'} · ${fmtBytes(picked.size)}`,
         picked.size > MAX_BYTES ? h('strong', null, ` — over the panel’s ${fmtBytes(MAX_BYTES)}`) : null]
       : `PDF, JPEG or PNG for documents; up to ${fmtBytes(MAX_BYTES)} here. Stripe sets its own limit per purpose.`);
-    sync();
+    onPick();
   };
-  fileInput.addEventListener('change', () => { picked = fileInput.files?.[0] ?? null; sayFile(); });
+  input.addEventListener('change', () => { picked = input.files?.[0] ?? null; say(); });
   // a file dropped on the box is the same pick as one chosen in the dialog
   drop.addEventListener('dragover', (e) => { e.preventDefault(); drop.dataset.over = 'true'; });
   drop.addEventListener('dragleave', () => { drop.dataset.over = 'false'; });
@@ -60,8 +53,21 @@ export function uploadForm(node, placeArgs, o) {
     e.preventDefault();
     drop.dataset.over = 'false';
     const f = e.dataTransfer?.files?.[0];
-    if (f) { picked = f; sayFile(); }
+    if (f) { picked = f; say(); }
   });
+  return { input, drop, say, file: () => picked, usable: () => !!picked && picked.size <= MAX_BYTES };
+}
+
+/** @param {Node} node @param {Args} placeArgs @param {{onDone: () => void}} o */
+export function uploadForm(node, placeArgs, o) {
+  const fileField = node.form.fields.find((f) => f.n === 'file');
+  const purpose = node.form.fields.find((f) => f.n === 'purpose');
+  const rest = node.form.fields.filter((f) => f !== fileField && f !== purpose);
+  /** @type {Record<string, string>} */
+  const values = {};
+  const start = typeof placeArgs.purpose === 'string' ? placeArgs.purpose : '';
+  const pick = filePick('up-file', () => sync());
+  const fileInput = pick.input;
 
   const choices = purpose?.values ?? [];
   const purposeSel = /** @type {HTMLSelectElement | HTMLInputElement} */ (choices.length
@@ -95,9 +101,10 @@ export function uploadForm(node, placeArgs, o) {
   };
 
   const problem = h('p', { class: 'form__count', role: 'status' });
-  const reviewBtn = button({ variant: 'primary', label: 'Review the upload', type: 'submit' });
+  const reviewBtn = button({ variant: 'primary', label: 'Upload it', type: 'submit' });
   function sync() {
     const bad = rest.map((f) => (values[f.n] ? fieldProblem(values[f.n], f) : '')).find(Boolean);
+    const picked = pick.file();
     problem.textContent = !picked ? 'No file chosen yet'
       : picked.size > MAX_BYTES ? 'The file is too big for the panel'
         : !purposeSel.value ? 'Choose what the file is for'
@@ -108,20 +115,20 @@ export function uploadForm(node, placeArgs, o) {
     class: 'form form--upload', novalidate: true, 'aria-label': 'The upload form',
     onsubmit: (/** @type {Event} */ e) => {
       e.preventDefault();
-      if (!picked) { fileInput.focus(); return; }
-      if (picked.size > MAX_BYTES) { fileInput.focus(); return; }
+      const picked = pick.file();
+      if (!picked || picked.size > MAX_BYTES) { fileInput.focus(); return; }
       if (!purposeSel.value) { purposeSel.focus(); return; }
       if (rest.some((f) => values[f.n] && fieldProblem(values[f.n], f))) return;
       /** @type {Record<string, string>} */
       const filled = {};
       for (const f of rest) if (values[f.n]) filled[f.n] = values[f.n];
       const args = { purpose: purposeSel.value, ...collectArgs(rest, filled) };
-      openReview({ node, args, file: picked, onDone: o.onDone, opener: reviewBtn });
+      sendChange({ node, args, file: picked, onDone: o.onDone, opener: reviewBtn });
     },
   },
   h('p', { class: 'form__source form__source--none' },
-    'The file goes to files.stripe.com with your Dashboard login, after you have read the exact request. Nothing is kept: the server holds the bytes until the review closes, ten minutes at most.'),
-  h('div', { class: 'field' }, h('span', { class: 'field__label' }, 'The file', h('span', { class: 'field__req' }, 'required'), h('code', { class: 'field__wire' }, 'file')), fileInput, drop),
+    'The file goes to files.stripe.com with your Dashboard login. Nothing is kept: the server reads the bytes, sends them once and lets them go.'),
+  h('div', { class: 'field' }, h('span', { class: 'field__label' }, 'The file', h('span', { class: 'field__req' }, 'required'), h('code', { class: 'field__wire' }, 'file')), fileInput, pick.drop),
   h('div', { class: 'field' },
     h('label', { class: 'field__label', for: 'up-purpose' }, 'What it is for', h('span', { class: 'field__req' }, 'required'), h('code', { class: 'field__wire' }, 'purpose')),
     purposeSel, purposeSays),
@@ -129,7 +136,7 @@ export function uploadForm(node, placeArgs, o) {
     h('div', { class: 'group__fields' }, rest.map(restField))) : null,
   h('div', { class: 'form__foot' }, problem, h('span', { class: 'form__foot-end' }, reviewBtn)));
 
-  sayFile();
+  pick.say();
   sayPurpose();
   if (!choices.length) formEl.prepend(note('warn', 'The map lists no purposes for this route: type the one Stripe asked for.'));
   return formEl;

@@ -6,6 +6,7 @@ import { get } from './api.js';
 
 /** @typedef {import('./types.js').State} State */
 /** @typedef {import('./types.js').Tree} Tree */
+/** @typedef {import('./types.js').Situation} Situation */
 
 /** @type {Set<() => void>} */
 const listeners = new Set();
@@ -18,6 +19,9 @@ export const store = {
   /** @type {boolean} */ sessionDown: false,
   /** @type {Tree | null} */ tree: null,
   treeSeq: -1,
+  /** what is going on, as the plain pages draw it; refetched when a read lands */
+  /** @type {Situation | null} */ situation: null,
+  situationSeq: -1,
   /** secret values shown in full (one switch for every view; memory only) */
   reveal: false,
   /** form drafts, keyed account|route|path args; memory only, never stored */
@@ -82,6 +86,21 @@ function arm() {
   timer = setTimeout(refresh, scanning ? 900 : treeStale ? 2500 : 10000);
 }
 
+/** The situation for the answers the server holds now. One fetch per
+ *  change (the server's read counter), shared by every plain page; an answer
+ *  for an account the page has left is dropped.
+ *  @param {AbortSignal} [signal] @returns {Promise<Situation>} */
+export async function loadSituation(signal) {
+  const seq = store.state?.seq ?? -1;
+  if (store.situation && store.situationSeq === seq) return store.situation;
+  const gen = store.gen;
+  const sit = /** @type {Situation} */ (await get('situation', { a: store.account }, signal));
+  if (gen !== store.gen) throw new DOMException('the account changed', 'AbortError');
+  store.situation = sit;
+  store.situationSeq = seq;
+  return sit;
+}
+
 /** Switch accounts: everything the page knew about the old one is dropped,
  *  and any answer still on its way for it is ignored when it lands.
  *  @param {number} ix */
@@ -92,6 +111,8 @@ export function setAccount(ix) {
   store.state = null;
   store.tree = null;
   store.treeSeq = -1;
+  store.situation = null;
+  store.situationSeq = -1;
   store.reveal = false;
   notify();
   refresh();
@@ -113,19 +134,19 @@ export function startClock() {
 
 // -- preferences: the only things the browser keeps -------------------------
 
-const PREFS_KEY = 'strike.panel.v2';
+const PREFS_KEY = 'strike.panel.v3';
 
-/** @typedef {{theme: 'system' | 'light' | 'dark', atlasOpen: boolean}} Prefs */
+/** @typedef {{theme: 'system' | 'light' | 'dark', hoodOpen: boolean}} Prefs */
 
 /** @returns {Prefs} */
 export function prefs() {
   /** @type {Prefs} */
-  const base = { theme: 'system', atlasOpen: false };
+  const base = { theme: 'system', hoodOpen: false };
   try {
     const raw = JSON.parse(localStorage.getItem(PREFS_KEY) || '{}');
     if (raw && typeof raw === 'object') {
       if (raw.theme === 'light' || raw.theme === 'dark') base.theme = raw.theme;
-      base.atlasOpen = raw.atlasOpen === true;
+      base.hoodOpen = raw.hoodOpen === true;
     }
   } catch { /* storage closed or corrupt: defaults */ }
   return base;

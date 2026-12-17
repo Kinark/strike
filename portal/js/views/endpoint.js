@@ -76,7 +76,7 @@
     return h("p", { class: "callout callout--warn" },
       h("strong", { text: "Ends the session it rides on. " }),
       "This is the Dashboard's session surface: during the 2026-12-12 probe, calling these routes killed the session that sent them. " +
-      "Catalogued for completeness; the agent suite quarantines it and never calls it.");
+      "The agent suite calls it when asked; the next call then fetches a fresh session.");
   }
 
   function render(target, slug, mpath) {
@@ -144,7 +144,7 @@
             "; fill the variables it declares.") : null,
           e.t === "gateway" ? h("p", { class: "sub" }, "Check the answer for liveness: the gateway answers a bearer key from your sandbox.") : null,
           e.sess ? null : h("p", { class: "sub" }, "Or let the agent suite handle the session" +
-            (e.m !== "GET" ? " (a write is previewed first, and sent only with your confirm):" : ":")),
+            (e.m !== "GET" ? " (a write is sent when called; dry_run=true shows it first):" : ":")),
           e.sess ? null : block(L.suiteCommand(e), "Copy command")));
       } else if (e.t === "other") {
         out.push(section("Call it", "call", h("p", { class: "sub", text: "A third-party or non-JSON endpoint: catalogued for completeness, not callable through the Dashboard session." })));

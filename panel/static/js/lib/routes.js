@@ -3,13 +3,18 @@
 
 /** @typedef {{ name: string, parts: string[], query: Record<string,string>, args: Record<string, unknown> }} Place */
 
-/** Old addresses (the first panel) → the file's names. */
+/** Old addresses (the earlier panels) → today's names. */
 const ALIASES = /** @type {Record<string,string>} */ ({
-  b: 'file', a: 'atlas', requirements: 'asks', changes: 'register',
-  search: 'find', overview: '', node: 'r',
+  b: 'file', a: 'atlas', requirements: 'asks', changes: 'history', register: 'history',
+  search: 'find', overview: '', node: 'r', standing: 'docket',
 });
 
-export const PLACES = ['', 'asks', 'details', 'register', 'file', 'atlas', 'find', 'r'];
+/** The plain pages first, then the ones under the hood. */
+export const PLACES = ['', 'fix', 'cases', 'outside', 'details', 'history',
+  'docket', 'asks', 'file', 'atlas', 'find', 'r'];
+
+/** Pages that speak in routes and JSON: the index opens "Under the hood" for them. */
+export const UNDER_THE_HOOD = ['docket', 'asks', 'file', 'atlas', 'find', 'r'];
 
 /** decodeURIComponent that never throws: a malformed % stays as typed.
  *  @param {string} s */
@@ -63,6 +68,21 @@ export function fileHash(id) { return '#/file/' + encodeURIComponent(id); }
 export function atlasHash(id) { return id ? '#/atlas/' + encodeURIComponent(id) : '#/atlas'; }
 /** @param {string} q */
 export function findHash(q) { return '#/find?q=' + encodeURIComponent(q); }
+/** One case on the cases page. @param {string} [id] */
+export function caseHash(id) { return id ? '#/cases/' + encodeURIComponent(id) : '#/cases'; }
+
+/** A link out of the panel (a regulator, Stripe's own pages) is offered only
+ *  as https or mailto: an answer never supplies a script address.
+ *  @param {unknown} url */
+export function outsideLink(url) {
+  if (typeof url !== 'string') return null;
+  try {
+    const u = new URL(url);
+    return u.protocol === 'https:' || u.protocol === 'mailto:' ? u.href : null;
+  } catch {
+    return null;
+  }
+}
 
 /** A finding's next step (strike/remedies.py) as a panel link, or null when
  *  the step is an agent-only verb the panel has no page for. `fill` names the
@@ -77,7 +97,7 @@ export function stepLink(step, owners = []) {
     return { href: '#/asks', text: 'What Stripe asks' };
   }
   if (step.verb === 'look' && step.at === 'attention') {
-    return { href: '#/', text: 'Standing' };
+    return { href: '#/docket', text: 'All findings' };
   }
   if ((step.verb === 'call' || step.verb === 'write') && / \//.test(step.at)) {
     /** @type {Record<string, unknown>} */
@@ -115,16 +135,4 @@ export function stripeLink(url) {
   } catch {
     return null;
   }
-}
-
-/** What a delete's confirmation asks the owner to type: the id of the thing
- *  the previewed request names (never the live form's value), else the
- *  method. @param {string} routeId @param {Record<string, unknown> | undefined} target */
-export function confirmWord(routeId, target) {
-  const params = pathParams(routeId);
-  for (let i = params.length - 1; i >= 0; i -= 1) {
-    const v = target?.[params[i]];
-    if (typeof v === 'string' && v && params[i] !== 'account') return v;
-  }
-  return routeId.split(' ')[0];
 }

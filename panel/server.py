@@ -1,21 +1,19 @@
 #!/usr/bin/env python3
-"""The account panel's local server: your whole Stripe account as one tree,
-read live through your own Dashboard session, with every write previewed and
-confirmed before it is sent.
+"""The account panel's local server: what is going on with your Stripe
+account in plain words, what to fix and where to complain, read live through
+your own Dashboard session; a change is sent when you send it. The whole
+account as one tree stays underneath, for whoever wants it.
 
-    python3 -I panel/server.py                 # read-only (default)
-    python3 -I panel/server.py --allow-writes  # confirmed writes may be sent
+    python3 -I panel/server.py
 
 Binds 127.0.0.1 only. The browser never holds a credential: it asks this
 server, which holds the session (in the configured session dir, 0600) and
 makes every call. Account data lives in this process's memory and nowhere
-else; the only thing written to disk is 'Your details' (details.json in the
+else; the only thing written to disk is 'Saved details' (details.json in the
 strike home, else panel/local/; 0600), and only when you save it.
 
 The config is the engine's one config (agent-suite/strike/config.py says which
 file wins: $STRIKE_CONFIG, the strike home, agent-suite/local/, panel/local/).
-The write switch is this server's own: --allow-writes. The config's
-allow_writes belongs to the agent front ends and never turns this one on.
 
 Stdlib only. Run with -I (never from inside a data directory).
 """
@@ -43,6 +41,7 @@ from strike import catalog as cat_mod        # noqa: E402
 from strike import semantic as sem_mod       # noqa: E402
 from strike import nav as nav_mod             # noqa: E402
 from strike import upload as upload_mod       # noqa: E402
+from strike import transport as tr_mod       # noqa: E402
 
 STATIC = HERE / "static"
 REQUIREMENT_SOURCES = ("GET /v1/account", "GET /v1/accounts/{account}/capabilities",
@@ -58,13 +57,59 @@ class BadRequest(Exception):
     pass
 
 
+MAX_SEND_NAMES = 32     # ended and early-stopped sends remembered by name
+
+
 class App:
     """Everything the handlers share. One engine per configured account,
     created on first use."""
 
-    def __init__(self, cfg: dict, allow_writes: bool):
+    def send(self, op: str, fn):
+        """Run one send under a watch the page can read and stop by `op`."""
+        w = tr_mod.Watch()
+        op = op[:64]
+        if op:
+            with self.sends_lock:
+                if op in self.stopped_early:        # stopped before it got here
+                    self.stopped_early.remove(op)
+                    w.stop()
+                self.sends[op] = w
+        try:
+            with tr_mod.watched(w):
+                return fn()
+        finally:
+            if op:
+                with self.sends_lock:
+                    self.sends.pop(op, None)
+                    self.ended[op] = w.left
+                    while len(self.ended) > MAX_SEND_NAMES:
+                        del self.ended[next(iter(self.ended))]
+
+    def sending(self, op: str) -> dict:
+        """How the send named `op` is going; `done` once it is over or unknown."""
+        with self.sends_lock:
+            w = self.sends.get(op[:64])
+        return dict(w.describe(), done=False) if w else {"done": True}
+
+    def cancel(self, op: str) -> dict:
+        """Stop the send named `op` from trying again. `left` says whether
+        anything had gone to Stripe by then: an attempt already out is not
+        recalled. `done` when it had ended before the stop came."""
+        op = op[:64]
+        with self.sends_lock:
+            w = self.sends.get(op)
+            if w:
+                w.stop()
+                return {"done": False, "left": w.left}
+            if op in self.ended:
+                return {"done": True, "left": self.ended[op]}
+            if op:
+                self.stopped_early.append(op)
+                del self.stopped_early[:-MAX_SEND_NAMES]
+            return {"done": False, "left": False}
+
+    def __init__(self, cfg: dict):
         self.cfg = cfg
-        self.allow_writes = allow_writes
         self.cat = cat_mod.Catalog()
         self.tree = tree_mod.Tree(self.cat)
         try:
@@ -81,6 +126,13 @@ class App:
             self.nav = None
         self.vault = vault.Vault(config_mod.details_path())
         self.accounts = cfg["accounts"]
+        # sends in flight, by the name the page gave each: the page reads how one
+        # is going and may stop its further attempts. `ended` keeps whether the
+        # last few left for Stripe; `stopped_early` a stop that came before its send.
+        self.sends: dict[str, tr_mod.Watch] = {}
+        self.ended: dict[str, bool] = {}
+        self.stopped_early: list[str] = []
+        self.sends_lock = threading.Lock()
         self._engines: dict[int, eng.Engine] = {}
         self._lock = threading.Lock()
         if self.tree.missing:
@@ -93,7 +145,7 @@ class App:
             if ix not in self._engines:
                 self._engines[ix] = eng.Engine(
                     self.cfg, self.accounts[ix], self.cat, self.tree,
-                    self.allow_writes, primary=(ix == 0), log=log)
+                    primary=(ix == 0), log=log)
             return self._engines[ix]
 
     # -- shaping ---------------------------------------------------------------
@@ -121,7 +173,7 @@ class App:
             "accounts": [{"ix": i, "id": a["id"], "label": a["label"]}
                          for i, a in enumerate(self.accounts)],
             "account": ix,
-            "writes": self.allow_writes,
+            "writes": True,
             "meta": {"endpoints": self.cat.meta["endpoints"],
                      "snapshots": self.cat.meta["snapshots"],
                      "areas": len(self.tree.areas)},
@@ -130,10 +182,24 @@ class App:
             "attention": att["counts"],
             "nodes": att["nodes"],
             "standing": e.standing(),
+            "brief": self.brief(e),
             "changes": len(e.changes),
             "writesSent": len(e.writes),
             "seq": e._seq,
         }
+
+    def brief(self, e: eng.Engine) -> dict:
+        """What the index shows beside each plain page: a tone and counts."""
+        sit = e.situation()
+        f = sit["facts"]
+        return {"tone": sit["headline"]["tone"], "name": f["name"],
+                "word": ("Payouts stopped" if f["payoutsOff"] else
+                         "Restricted" if f["restricted"] else
+                         "In good standing" if sit["read"]["account"] else ""),
+                "steps": sum(1 for p in sit["plan"] if not p["done"] and not p["meanwhile"]),
+                "fix": f["toFix"] + f["asksOpen"], "check": f["toCheck"],
+                "cases": f["cases"]["open"], "unasked": f["cases"]["unasked"],
+                "outside": any(p["id"] == "outside" for p in sit["plan"])}
 
     def tree_view(self, ix: int) -> dict:
         e = self.engine(ix)
@@ -276,6 +342,9 @@ class App:
 
     def scan(self, ix: int, scope: str, fresh: bool) -> dict:
         e = self.engine(ix)
+        if scope == "checkup":
+            # what "where do I stand" needs: ten reads, then each support case
+            return e.start_scan(scope, e.situation_plan(), fresh, follow=e.case_plan)
         if scope == "essentials":
             plan = self.tree.essentials_plan()
         elif scope == "all":
@@ -349,7 +418,10 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(body)
 
     def _json(self, status: int, obj) -> None:
-        self._send(status, json.dumps(obj, default=str).encode(), "application/json")
+        try:
+            self._send(status, json.dumps(obj, default=str).encode(), "application/json")
+        except (BrokenPipeError, ConnectionResetError):
+            pass        # the page stopped waiting for this answer
 
     def _body(self) -> dict:
         n = int(self.headers.get("Content-Length") or 0)
@@ -381,14 +453,14 @@ class Handler(BaseHTTPRequestHandler):
             self._json(400, {"error": str(e)})
         except eng.NotFound as e:
             self._json(404, {"error": str(e)})
-        except eng.Forbidden as e:
-            self._json(403, {"error": str(e)})
+        except tr_mod.Stopped as e:
+            self._json(409, {"error": str(e), "stopped": True})
         except eng.Refused as e:
             self._json(422, {"error": str(e)})
         except (eng.SessionError, eng.SessionExpired) as e:
             self._json(401, {"error": str(e), "session": True})
         except eng.TransportError as e:
-            self._json(502, {"error": str(e), "unsure": bool(getattr(e, "unsure", False))})
+            self._json(502, {"error": str(e)})
         except Exception as e:  # noqa: BLE001 — never leak a traceback to the page
             log(f"internal error on {self.command} {self.path.split('?')[0]}: "
                 f"{type(e).__name__}: {e}")
@@ -439,11 +511,13 @@ class Handler(BaseHTTPRequestHandler):
             "/api/node": lambda: app.node(ix(), q.get("id", ""), args_of()),
             "/api/search": lambda: app.search(ix(), q.get("q", ""), limit()),
             "/api/attention": lambda: app.engine(ix()).attention(),
+            "/api/situation": lambda: app.engine(ix()).situation(),
             "/api/requirements": lambda: app.requirements_view(
                 ix(), q.get("read") == "fresh", q.get("read") == "missing"),
             "/api/changes": lambda: {"rows": list(app.engine(ix()).changes),
                                      "writes": app.engine(ix()).writes},
             "/api/scan": lambda: dict(app.engine(ix()).scan_state),
+            "/api/sending": lambda: app.sending(q.get("op", "")),
             "/api/details": lambda: {"schema": vault.schema(), **app.vault.load()},
         }
         fn = routes.get(url.path)
@@ -451,10 +525,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(404, {"error": "not found"})
         self._run(fn)
 
-    def _upload(self, url) -> dict:
-        """A file picked in the page, previewed for the multipart route. The
-        bytes come raw (not JSON, not base64) and are read once; the preview
-        carries their digest, so the confirm sends exactly these bytes."""
+    def _upload(self, url, attach: bool = False) -> dict:
+        """A file picked in the page, sent to the multipart route at once. The
+        bytes come raw (not JSON, not base64) and are read once. `attach` also
+        writes the file's id into the field (`field`, of route `id`) that asked."""
         q = {k: v[0] for k, v in parse_qs(url.query).items()}
         if (self.headers.get("Content-Type") or "").split(";")[0].strip() \
                 != "application/octet-stream":
@@ -477,16 +551,24 @@ class Handler(BaseHTTPRequestHandler):
             raise BadRequest("the upload ended early")
         part = q.get("part") or "file"
         up = upload_mod.from_bytes(part, q.get("name") or "", data)
-        return self.app.engine(a).preview(q.get("id") or "POST /v1/files", args,
-                                          files={part: up})
+        # `again` sends what was just sent a second time; without it the engine asks
+        op, again = q.get("op") or "", q.get("again") == "1"
+        if attach:
+            # the document a requirement asks for: uploaded, then written where it was asked
+            if not q.get("id") or not q.get("field"):
+                raise BadRequest("attach needs the route and the field that asked")
+            return self.app.send(op, lambda: self.app.engine(a).attach(
+                q["id"], args, q["field"], q.get("key") or "", up, again=again))
+        return self.app.send(op, lambda: self.app.engine(a).write(
+            q.get("id") or "POST /v1/files", args, files={part: up}, again=again))
 
     def do_POST(self) -> None:  # noqa: N802
         url = urlparse(self.path)
         if not self._gate(api=True):
             return
         app = self.app
-        if url.path == "/api/upload":
-            return self._run(lambda: self._upload(url))
+        if url.path in ("/api/upload", "/api/attach"):
+            return self._run(lambda: self._upload(url, attach=url.path == "/api/attach"))
         try:
             body = self._body()
         except BadRequest as e:
@@ -504,17 +586,15 @@ class Handler(BaseHTTPRequestHandler):
                 raise BadRequest("args must be an object")
             return a
 
+        # the page names each send (`op`) so it can ask how it goes and stop it;
+        # `again` sends what was just sent a second time, without it the engine asks
+        op, again = str(body.get("op") or ""), body.get("again") is True
+
         def save_details() -> dict:
             vals = body.get("values")
             if not isinstance(vals, dict):
                 raise BadRequest("values must be an object")
             return {"schema": vault.schema(), **app.vault.save(vals)}
-
-        def discard() -> dict:
-            # closing a review throws its one-time token away: nothing that
-            # was not confirmed stays confirmable
-            app.engine(ix()).discard(str(body.get("token", "")))
-            return {"discarded": True}
 
         def clear_details() -> dict:
             app.vault.clear()
@@ -526,8 +606,11 @@ class Handler(BaseHTTPRequestHandler):
                                           bool(body.get("fresh"))),
             "/api/scan/stop": lambda: app.engine(ix()).stop_scan(),
             "/api/preview": lambda: app.engine(ix()).preview(str(body.get("id", "")), args_of()),
-            "/api/confirm": lambda: app.engine(ix()).confirm(str(body.get("token", ""))),
-            "/api/discard": lambda: discard(),
+            "/api/write": lambda: app.send(op, lambda: app.engine(ix()).write(
+                str(body.get("id", "")), args_of(), again=again)),
+            "/api/reply": lambda: app.send(op, lambda: app.engine(ix()).reply(
+                str(body.get("case", "")), str(body.get("text", "")), again=again)),
+            "/api/cancel": lambda: app.cancel(op),
             "/api/details": save_details,
             "/api/details/seed": lambda: app.seed_details(ix()),
             "/api/details/clear": clear_details,
@@ -541,8 +624,6 @@ class Handler(BaseHTTPRequestHandler):
 def main() -> int:
     ap = argparse.ArgumentParser(description="The Stripe account panel (local).")
     ap.add_argument("--port", type=int, default=8765)
-    ap.add_argument("--allow-writes", action="store_true",
-                    help="allow previewed-and-confirmed writes to be sent (default: read-only)")
     ns = ap.parse_args()
     try:
         cfg = config_mod.load()
@@ -556,11 +637,10 @@ def main() -> int:
               "account of your Dashboard login), or set account_id in the config "
               "(see agent-suite/config.example.json)", file=sys.stderr)
         return 2
-    Handler.app = App(cfg, ns.allow_writes)
+    Handler.app = App(cfg)
     httpd = ThreadingHTTPServer(("127.0.0.1", ns.port), Handler)
     httpd.daemon_threads = True
-    mode = "WRITES ENABLED (each one previewed and confirmed)" if ns.allow_writes else "read-only"
-    log(f"http://127.0.0.1:{ns.port} — {mode}; "
+    log(f"http://127.0.0.1:{ns.port} — "
         f"{Handler.app.cat.meta['endpoints']} routes, {len(cfg['accounts'])} account(s); "
         f"config {config_mod.tilde(cfg['source']) if cfg['source'] else '(none: defaults)'}")
     try:

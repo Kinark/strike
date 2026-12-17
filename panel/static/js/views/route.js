@@ -129,7 +129,7 @@ export function render(ctx) {
     try {
       const next = /** @type {Node} */ (await get('node', { a: store.account, id, args }, signal));
       if (auto && node && sigOf(next) === sigOf(node)) return;
-      if (auto && node && (node.route.kind === 'write' || node.route.kind === 'delete')) {
+      if (auto && node && ['write', 'delete', 'gateway'].includes(node.route.kind)) {
         // never rebuild a form under the owner's hands: say so, let them choose
         stale.hidden = false;
         mount(stale, note('warn', 'The live values this form started from were read again. ',
@@ -182,7 +182,8 @@ export function render(ctx) {
       { text: r.t === 'gateway' && r.op ? r.op : r.p }]);
     ctx.title(r.t === 'gateway' && r.op ? r.op : `${r.m} ${r.p}`);
     const isRead = r.kind === 'read';
-    const isWrite = r.kind === 'write' || r.kind === 'delete';
+    // the gateway's own address is a write too: it sends the document typed into it
+    const isWrite = r.kind === 'write' || r.kind === 'delete' || r.kind === 'gateway';
     const params = n.form.pathParams.filter((p) => p !== 'account');
     const missing = params.filter((p) => !str(args[p]));
     const why = notCalledWhy(r.kind);
@@ -263,24 +264,23 @@ export function render(ctx) {
 
     if (isWrite && r.t === 'gateway') {
       const v = n.form.verified;
-      parts.push(v
-        ? note('carbon', stamp('Verified mutation', 'carbon', true), ' ', v.what, ' ',
-          h('span', null, 'Undone by ', h('a', { class: 'mono', href: routeHash(v.undoRoute) }, v.undo), '.'),
-          h('p', { class: 'note__more' }, checkedLine(v.verified)))
-        : note('warn', stamp('Shown, never sent', 'warn', true),
-          ' A gateway mutation not on the verified list. Replaying captured mutation documents executed real writes on 2026-12-12, so the panel shows what this one would send and never sends it. A REST route that does the same thing may be under ',
-          h('a', { href: '#rel-title' }, 'Around it'), '.'));
+      if (v) parts.push(note('carbon', stamp('Verified mutation', 'carbon', true), ' ', v.what, ' ',
+        h('span', null, 'Undone by ', h('a', { class: 'mono', href: routeHash(v.undoRoute) }, v.undo), '.'),
+        h('p', { class: 'note__more' }, checkedLine(v.verified))));
     }
 
     if (r.kind === 'upload') {
-      parts.push(section('The upload', uploadForm(n, args, { onDone: () => { load(); } }),
-        { aside: store.state?.writes ? stamp('Writes on', 'warn') : stamp('Read-only', 'carbon') }));
+      parts.push(section('The upload', uploadForm(n, args, { onDone: () => { load(); } })));
     }
 
     if (isWrite) {
-      parts.push(section(r.kind === 'delete' ? 'The delete' : 'The write',
-        writeForm(n, args, { focusField: ctx.place.query.field, signal: ctx.signal, reload: () => { load(); } }),
-        { aside: store.state?.writes ? stamp('Writes on', 'warn') : stamp('Read-only', 'carbon') }));
+      if (n.form.needsDocument) {
+        parts.push(note('quiet', r.kind === 'gateway'
+          ? 'This is the GraphQL gateway’s own address: it runs the document you give it. Each captured operation is its own route (…?name=Operation).'
+          : 'No document was captured for this operation: it runs the one you give it.'));
+      }
+      parts.push(section(r.kind === 'delete' ? 'The delete' : r.kind === 'gateway' ? 'The request' : 'The write',
+        writeForm(n, args, { focusField: ctx.place.query.field, signal: ctx.signal, reload: () => { load(); } })));
     }
 
     stale.hidden = true;

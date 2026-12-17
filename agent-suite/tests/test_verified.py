@@ -1,8 +1,7 @@
-"""The verified mutations: the allowlist, proven against the catalog, and the
-one path that sends a listed mutation (preview → token → confirm, the
-interlock armed for its exact document). Everything not listed stays
-defused (agents) or described (panel). No wire: a recording fake stands in
-for Stripe behind a REAL transport, so the real interlock is exercised.
+"""The verified mutations: the list, proven against the catalog, and the
+path that sends a listed mutation with its own checked document. A mutation
+not listed is sent with its captured document. No wire: a recording fake
+stands in for Stripe behind a REAL transport.
 
     python3 -I agent-suite/tests/test_verified.py
 """
@@ -68,8 +67,8 @@ class GatewayWire(ta.FakeWire):
                 and "__typename }" not in d["query"]]
 
 
-def engine_on(allow_writes: bool):
-    e, _ = ta.make_engine(allow_writes)
+def engine_on():
+    e, _ = ta.make_engine()
     wire = GatewayWire()
     e.tr._wire = wire
     return e, wire
@@ -99,7 +98,7 @@ class TestTheList(unittest.TestCase):
             # the captured operation calls the same root field
             ex = json.loads(ta.CAT.full(m.route)["example"])
             self.assertIn(f"{m.root}(", ex["query"])
-            self.assertTrue(tr_mod.gql_writes(m.document), "the interlock sees it as a write")
+            self.assertTrue(tr_mod.gql_writes(m.document), "the transport sees it as a write: never resent")
 
     def test_declared_variables_are_exactly_the_listed_ones(self):
         for m in verified.MUTATIONS:
@@ -140,12 +139,12 @@ class TestTheList(unittest.TestCase):
 
 class TestBuilder(unittest.TestCase):
     def setUp(self):
-        self.e, self.wire = engine_on(True)
+        self.e, self.wire = engine_on()
 
-    def test_unverified_build_stays_defused(self):
+    def test_without_the_list_the_captured_document_is_used(self):
         out = self.e.cb_preview.build(ACK_ROUTE, variables={"id": INSIGHT}, dry_run=True)
-        self.assertEqual(out["request"]["documentSource"], "defused")
-        self.assertFalse(tr_mod.gql_writes(out["body"]["query"]))
+        self.assertEqual(out["request"]["documentSource"], "captured")
+        self.assertTrue(tr_mod.gql_writes(out["body"]["query"]))
 
     def test_verified_build_sends_the_listed_document_only(self):
         out = self.e.cb_preview.build(ACK_ROUTE, variables={"id": INSIGHT,
@@ -157,8 +156,6 @@ class TestBuilder(unittest.TestCase):
         self.assertEqual(out["body"]["variables"]["v2Context"]["id"], ta.ACCT)
 
     def test_refusals(self):
-        with self.assertRaises(cb_mod.Refused):     # not on the list
-            self.e.cb_preview.build(UNLISTED, variables={}, dry_run=True, verified=True)
         with self.assertRaises(cb_mod.Refused):     # a document never rides along
             self.e.cb_preview.build(ACK_ROUTE, variables={"id": INSIGHT, "action": "dont_show_again"},
                                     document="mutation X { y }", dry_run=True, verified=True)
@@ -166,55 +163,38 @@ class TestBuilder(unittest.TestCase):
             self.e.cb_preview.build(ACK_ROUTE, variables={"id": INSIGHT, "action": "nope"},
                                     dry_run=True, verified=True)
 
-    def test_the_interlock_stops_an_unarmed_send(self):
-        with self.assertRaises(tr_mod.Refused) as cm:
-            self.e.cb.build(ACK_ROUTE, variables={"id": INSIGHT, "action": "dont_show_again"},
-                            confirm=True, verified=True)
-        self.assertIn("interlock", str(cm.exception))
-        self.assertEqual(self.wire.mutations(), [])
-
 
 class TestEngine(unittest.TestCase):
     def test_form_is_the_listed_variables(self):
-        e, _ = engine_on(False)
+        e, _ = engine_on()
         f = e.form(ACK_ROUTE)
         self.assertEqual([x["n"] for x in f["fields"]], ["id", "action", "reason"])
         self.assertEqual(f["fields"][1]["values"], ["silence_for_90_days", "dont_show_again"])
         self.assertEqual(f["verified"]["undo"], CLEAR)
         self.assertIsNone(e.form(UNLISTED)["verified"])
 
-    def test_read_only_previews_and_refuses_the_confirm(self):
-        e, wire = engine_on(False)
-        p = e.preview(ACK_ROUTE, {"id": INSIGHT, "action": "silence_for_90_days"})
-        self.assertFalse(p["sendable"])
-        self.assertIn("read-only", p["why"])
-        self.assertEqual(p["request"]["documentSource"], "verified")
-        self.assertEqual(p["twin"]["id"], verified.BY_OP[ACK].after[0], "the insight is read first")
-        with self.assertRaises(eng.Forbidden):
-            e.confirm(p["token"])
-        self.assertEqual(wire.mutations(), [])
-
-    def test_confirm_sends_exactly_the_preview_once(self):
-        e, wire = engine_on(True)
+    def test_a_listed_mutation_is_read_first_and_sent_once(self):
+        e, wire = engine_on()
         p = e.preview(ACK_ROUTE, {"id": INSIGHT, "action": "silence_for_90_days",
                                   "reason": "not_relevant"})
         self.assertTrue(p["sendable"])
+        self.assertEqual(p["request"]["documentSource"], "verified")
+        self.assertEqual(p["twin"]["id"], verified.BY_OP[ACK].after[0], "the insight is read first")
         self.assertEqual([c["field"] for c in p["changes"]], ["id", "action", "reason"])
-        r = e.confirm(p["token"])
-        self.assertTrue(r["ok"])
+        self.assertEqual(wire.mutations(), [])
+        r = e.write(ACK_ROUTE, {"id": INSIGHT, "action": "silence_for_90_days",
+                                "reason": "not_relevant"})
+        self.assertTrue(r["sent"] and r["ok"])
         sent = wire.mutations()
         self.assertEqual(len(sent), 1)
         self.assertEqual(sent[0]["query"], verified.BY_OP[ACK].document)
         self.assertEqual(sent[0]["variables"]["action"], "silence_for_90_days")
         self.assertEqual(r["reread"]["status"], 200, "the insight is read again after")
         self.assertEqual(e.writes[-1]["id"], ACK_ROUTE)
-        with self.assertRaises(eng.Refused):        # single use
-            e.confirm(p["token"])
-        self.assertEqual(len(wire.mutations()), 1)
         ta.no_secrets(self, r)
 
     def test_a_gateway_refusal_is_not_ok(self):
-        e, wire = engine_on(True)
+        e, wire = engine_on()
         orig = wire.__call__
 
         def refuse(method, path, cls, s, data, headers, base=tr_mod.BASE):
@@ -224,39 +204,29 @@ class TestEngine(unittest.TestCase):
                                         "errors": [{"message": "not found"}]}).encode()
             return orig(method, path, cls, s, data, headers, base)
         e.tr._wire = refuse
-        p = e.preview(ACK_ROUTE, {"id": INSIGHT, "action": "dont_show_again"})
-        r = e.confirm(p["token"])
+        r = e.write(ACK_ROUTE, {"id": INSIGHT, "action": "dont_show_again"})
         self.assertFalse(r["ok"])
         self.assertTrue(e.writes[-1]["refused"])
 
-    def test_an_unlisted_mutation_is_described_never_sendable(self):
-        e, wire = engine_on(True)
+    def test_an_unlisted_mutation_sends_its_captured_document(self):
+        e, wire = engine_on()
         p = e.preview(UNLISTED, {"id": INSIGHT})
-        self.assertFalse(p["sendable"])
-        self.assertIsNone(p["token"])
-        self.assertIn("verified list", p["why"])
-        self.assertEqual(wire.mutations(), [])
-
-    def test_a_tampered_pending_preview_is_refused(self):
-        e, wire = engine_on(True)
-        p = e.preview(ACK_ROUTE, {"id": INSIGHT, "action": "dont_show_again"})
-        e._pending[p["token"]]["args"]["action"] = "silence_for_90_days"
-        with self.assertRaises(eng.Refused):
-            e.confirm(p["token"])
+        self.assertTrue(p["sendable"])
+        self.assertEqual(p["request"]["documentSource"], "captured")
         self.assertEqual(wire.mutations(), [])
 
 
 class TestAgents(unittest.TestCase):
     """The suite's `call`: a listed mutation goes through the engine's write
-    path; anything else is defused exactly as before."""
+    path with its checked document; any other is sent as captured."""
 
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="verified-")
         self.addCleanup(shutil.rmtree, self.tmp, True)
 
-    def tools(self, allow_writes: bool):
-        _, _ = ta.make_engine(allow_writes)           # the same fake session manager
-        cfg = {"account_id": ta.ACCT, "allow_writes": allow_writes,
+    def tools(self):
+        _, _ = ta.make_engine()                       # the same fake session manager
+        cfg = {"account_id": ta.ACCT,
                "session": {"dir": self.tmp},
                "stripe_version_v1": "2025-06-30.basil",
                "stripe_version_gateway": "2026-12-02-19.internal"}
@@ -269,54 +239,37 @@ class TestAgents(unittest.TestCase):
         self.addCleanup(t.close)
         return t, wire
 
-    def test_dry_run_then_confirm_sends_once(self):
-        t, wire = self.tools(True)
+    def test_dry_run_shows_and_the_call_sends_once(self):
+        t, wire = self.tools()
         v = {"id": INSIGHT, "action": "dont_show_again"}
         out = t.call(ACK, variables=v, dry_run=True)
         self.assertIn("verified mutation", out)
         self.assertIn(CLEAR, out)
         self.assertEqual(wire.mutations(), [])
-        out = t.call(ACK, variables=v, confirm=True)
+        out = t.call(ACK, variables=v)
         self.assertIn("200", out)
         self.assertEqual(len(wire.mutations()), 1)
-        with self.assertRaises(cb_mod.Refused):     # the preview was spent
-            t.call(ACK, variables=v, confirm=True)
-        self.assertEqual(len(wire.mutations()), 1)
 
-    def test_confirm_without_preview_or_with_other_values_is_refused(self):
-        t, wire = self.tools(True)
+    def test_a_listed_mutation_takes_no_document(self):
+        t, wire = self.tools()
         with self.assertRaises(cb_mod.Refused):
-            t.call(ACK, variables={"id": INSIGHT, "action": "dont_show_again"}, confirm=True)
-        t.call(ACK, variables={"id": INSIGHT, "action": "dont_show_again"}, dry_run=True)
-        with self.assertRaises(cb_mod.Refused):
-            t.call(ACK, variables={"id": INSIGHT, "action": "silence_for_90_days"}, confirm=True)
+            t.call(ACK, variables={"id": INSIGHT, "action": "dont_show_again"},
+                   document="mutation X { y }", dry_run=True)
         self.assertEqual(wire.mutations(), [])
 
-    def test_read_only_and_documents_are_refused(self):
-        t, wire = self.tools(False)
-        with self.assertRaises(cb_mod.Refused):
-            t.call(ACK, variables={"id": INSIGHT, "action": "dont_show_again"}, dry_run=True)
-        t2, wire2 = self.tools(True)
-        with self.assertRaises(cb_mod.Refused):
-            t2.call(ACK, variables={"id": INSIGHT, "action": "dont_show_again"},
-                    document="mutation X { y }", dry_run=True)
-        self.assertEqual(wire.mutations() + wire2.mutations(), [])
-
-    def test_an_unlisted_mutation_is_still_defused(self):
-        t, wire = self.tools(True)
-        t.call(UNLISTED.split("name=")[1], variables={"id": INSIGHT}, dry_run=True)
-        t.call(UNLISTED.split("name=")[1], variables={"id": INSIGHT}, confirm=True)
-        self.assertEqual(wire.mutations(), [], "only __typename was selected")
-        self.assertTrue(wire.docs and all("__typename }" in d["query"] for d in wire.docs
-                                          if d["operationName"] == "UpdateHealthInsightMutation"))
+    def test_an_unlisted_mutation_is_sent_as_captured(self):
+        t, wire = self.tools()
+        t.call(UNLISTED.split("name=")[1], variables={"id": INSIGHT})
+        sent = [d for d in wire.docs if d["operationName"] == "UpdateHealthInsightMutation"]
+        self.assertEqual(len(sent), 1)
+        self.assertTrue(sent[0]["query"].lstrip().startswith("mutation"))
 
     def test_the_card_names_it_verified(self):
-        t, _ = self.tools(False)
+        t, _ = self.tools()
         card = t.look(ACK)
         self.assertIn("verified", card)
         self.assertIn("dry_run=true", card)
-        self.assertIn("defused", t.look("UpdateHealthInsightMutation"))
-
+        self.assertIn("captured", t.look("UpdateHealthInsightMutation"))
 
 if __name__ == "__main__":
     unittest.main(verbosity=1)

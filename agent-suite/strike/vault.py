@@ -43,15 +43,15 @@ FIELDS: list[tuple[str, str, str]] = [
     *[(f"support.address.{k}", lbl, "Customer support address") for k, lbl in (
         ("line1", "Address line 1"), ("line2", "Address line 2"), ("city", "City"),
         ("state", "State or region"), ("postal_code", "Postal code"), ("country", "Country code"))],
-    ("person.first_name", "First name", "You (representative)"),
-    ("person.last_name", "Last name", "You (representative)"),
-    ("person.title", "Job title", "You (representative)"),
-    ("person.email", "Email", "You (representative)"),
-    ("person.phone", "Phone", "You (representative)"),
-    ("person.dob.day", "Birth day", "You (representative)"),
-    ("person.dob.month", "Birth month", "You (representative)"),
-    ("person.dob.year", "Birth year", "You (representative)"),
-    *[(f"person.address.{k}", lbl, "Your address") for k, lbl in (
+    ("person.first_name", "First name", "Representative"),
+    ("person.last_name", "Last name", "Representative"),
+    ("person.title", "Job title", "Representative"),
+    ("person.email", "Email", "Representative"),
+    ("person.phone", "Phone", "Representative"),
+    ("person.dob.day", "Birth day", "Representative"),
+    ("person.dob.month", "Birth month", "Representative"),
+    ("person.dob.year", "Birth year", "Representative"),
+    *[(f"person.address.{k}", lbl, "Representative’s address") for k, lbl in (
         ("line1", "Address line 1"), ("line2", "Address line 2"), ("city", "City"),
         ("state", "State or region"), ("postal_code", "Postal code"), ("country", "Country code"))],
 ]

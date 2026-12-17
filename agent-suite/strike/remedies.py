@@ -4,8 +4,8 @@ that lead to its fix.
 Curated like the essentials: a step is a verb and an address an agent can
 pass as written, every route named here exists in the catalog, and every rule
 the attention scanner has is covered (both pinned by test). Advice, never
-action: a step reads or looks; a write is named with dry_run=true and goes
-through preview and confirm like any write. The causes are Stripe's published
+action: a step reads or looks; a write is named with dry_run=true, so calling
+it as written shows it, and calling it without dry_run sends it. The causes are Stripe's published
 meanings (the disabled_reason and requirement-error enums of the 2026-11-18
 spec), said plainly.
 

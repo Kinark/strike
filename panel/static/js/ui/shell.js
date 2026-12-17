@@ -1,12 +1,14 @@
-// shell.js — the index (left) and the bar (top). Built once per account and
-// then updated in place, so a poll never rebuilds the node that has focus.
+// shell.js — the index (left) and the bar (top). The index leads with the
+// four plain pages; the routes and raw answers sit under "Under the hood",
+// closed until asked for. Built once per account and then updated in place,
+// so a poll never rebuilds the node that has focus.
 
 import { h, icon, mount } from '../dom.js';
 import { post } from '../api.js';
 import { store, refresh, setAccount, prefs, setPrefs } from '../store.js';
-import { fmtAge, plural } from '../lib/format.js';
-import { fileHash, atlasHash } from '../lib/routes.js';
-import { stamp, copyButton } from './parts.js';
+import { fmtAge } from '../lib/format.js';
+import { fileHash, atlasHash, UNDER_THE_HOOD } from '../lib/routes.js';
+import { copyButton } from './parts.js';
 
 /** @typedef {import('../lib/routes.js').Place} Place */
 /** @typedef {{text: string, href?: string}} Crumb */
@@ -26,19 +28,22 @@ export function createShell(o) {
   let treeBuilt = false;
   /** @type {Place | null} */
   let place = null;
+  /** the next toggle of "Under the hood" is the page's doing, not the owner's */
+  let auto = false;
 
   // -- account block ---------------------------------------------------------
   const nameEl = h('p', { class: 'index__name' }, 'Your account');
+  const wordEl = h('p', { class: 'index__word' });
   const acctEl = h('code', { class: 'index__acct' });
-  const acctCopy = copyButton(() => acctEl.textContent ?? '', 'Copy the account id');
+  const acctCopy = copyButton(() => acctEl.textContent ?? '', 'Copy the account number');
   const sessionEl = h('p', { class: 'index__session' });
   const switcher = h('select', {
     class: 'index__switch', 'aria-label': 'Account',
     onchange: (/** @type {Event} */ e) => setAccount(Number(/** @type {HTMLSelectElement} */ (e.target).value)),
   });
   const accountBlock = h('div', { class: 'index__account' },
-    h('p', { class: 'index__label' }, 'Account file'),
-    nameEl, h('div', { class: 'index__idline' }, acctEl, acctCopy), switcher, sessionEl);
+    h('p', { class: 'index__label' }, 'Your Stripe account'),
+    nameEl, wordEl, switcher);
 
   // -- nav ----------------------------------------------------------------------
   /** @param {string} key @param {string} href @param {string} label @param {boolean} [counted] */
@@ -48,43 +53,57 @@ export function createShell(o) {
     links.set(key, { link, count });
     return h('li', null, link);
   };
-  const mainNav = h('ul', { class: 'index__list' },
-    navItem('', '#/', 'Standing', true),
-    navItem('asks', '#/asks', 'What Stripe asks', true),
-    navItem('details', '#/details', 'Your details'),
-    navItem('register', '#/register', 'Register', true));
+  const mainNav = h('ul', { class: 'index__list index__list--plain' },
+    navItem('', '#/', 'Overview'),
+    navItem('fix', '#/fix', 'Your information', true),
+    navItem('cases', '#/cases', 'Support cases', true),
+    navItem('outside', '#/outside', 'Formal complaint'));
+  const keptNav = h('ul', { class: 'index__list' },
+    navItem('details', '#/details', 'Saved details'),
+    navItem('history', '#/history', 'Activity', true));
+  const hoodTop = h('ul', { class: 'index__list index__list--file' },
+    navItem('docket', '#/docket', 'All findings', true),
+    navItem('asks', '#/asks', 'Requirements'),
+    navItem('atlas', atlasHash(), 'Every route'));
   const branchList = h('ul', { class: 'index__list index__list--file' });
   const areaList = h('ul', { class: 'index__list index__list--atlas' });
-  const atlasCount = h('span', { class: 'index__count index__count--quiet' });
-  const atlas = h('details', {
-    class: 'index__atlas', open: prefs().atlasOpen,
-    ontoggle: (/** @type {Event} */ e) => setPrefs({ atlasOpen: /** @type {HTMLDetailsElement} */ (e.target).open }),
+  const hood = h('details', {
+    class: 'index__atlas', open: prefs().hoodOpen,
+    // remembered only when the owner opened or closed it: a raw page opening
+    // it on arrival is not a preference
+    ontoggle: (/** @type {Event} */ e) => {
+      if (auto) auto = false;
+      else setPrefs({ hoodOpen: /** @type {HTMLDetailsElement} */ (e.target).open });
+    },
   }, h('summary', { class: 'index__kicker index__kicker--toggle' },
-    icon('chevron'), h('span', null, 'The atlas'), atlasCount), areaList);
+    icon('chevron'), h('span', null, 'Under the hood')),
+  h('p', { class: 'index__hint' }, 'Every answer Stripe gave, raw, and every route its Dashboard can call.'),
+  h('div', { class: 'index__idline' }, acctEl, acctCopy),
+  hoodTop,
+  h('p', { class: 'index__kicker index__kicker--sub' }, 'The account, branch by branch'), branchList,
+  h('p', { class: 'index__kicker index__kicker--sub' }, 'Every route, by area'), areaList);
 
   // -- foot ---------------------------------------------------------------------
-  const modeEl = h('div', { class: 'index__mode' });
   const themeBtn = h('button', { type: 'button', class: 'index__theme', onclick: cycleTheme });
-  const snapEl = h('p', { class: 'index__snap' });
-  const foot = h('footer', { class: 'index__foot' }, modeEl, themeBtn, snapEl);
+  const foot = h('footer', { class: 'index__foot' }, sessionEl, themeBtn);
 
   mount(index, accountBlock,
     h('div', { class: 'index__scroll' },
       mainNav,
-      h('p', { class: 'index__kicker' }, 'The file'), branchList,
-      atlas),
+      h('p', { class: 'index__kicker' }, 'On this computer'), keptNav,
+      hood),
     foot);
 
   // -- bar --------------------------------------------------------------------------
   const menuBtn = h('button', {
-    type: 'button', class: 'bar__menu', 'aria-label': 'Open the index', 'aria-expanded': 'false',
+    type: 'button', class: 'bar__menu', 'aria-label': 'Open the menu', 'aria-expanded': 'false',
     'aria-controls': 'index', onclick: () => setDrawer(!fileEl.classList.contains('file--drawer')),
   }, icon('menu'));
   const crumbsEl = h('ol', { class: 'crumbs' });
   const scanEl = h('div', { class: 'scan', role: 'status', 'aria-live': 'polite' });
   // named by its own text (axe: a label that drops visible words mismatches)
   const findBtn = h('button', { type: 'button', class: 'bar__find', onclick: () => o.onFind(), 'aria-keyshortcuts': 'Meta+K /' },
-    icon('search'), h('span', { class: 'bar__find-text' }, 'Find a route or place'), h('kbd', { 'aria-hidden': 'true' }, '⌘K'));
+    icon('search'), h('span', { class: 'bar__find-text' }, 'Find'), h('kbd', { 'aria-hidden': 'true' }, '⌘K'));
   const progress = h('span', { class: 'bar__progress-fill' });
   const noticeEl = h('div', { class: 'bar__notice', hidden: true, role: 'alert' });
   mount(bar,
@@ -121,11 +140,12 @@ export function createShell(o) {
   });
   matchMedia(MOBILE).addEventListener('change', () => setDrawer(false));
 
-  // -- scan control ----------------------------------------------------------------------
+  // -- checking ---------------------------------------------------------------------------
   /** @param {string} scope */
   async function startScan(scope) {
     try {
-      await post('scan', { a: store.account, scope });
+      await post('scan', { a: store.account, scope, fresh: scope === 'checkup' });
+      delete scanEl.dataset.error;
     } catch (e) {
       scanEl.dataset.error = e instanceof Error ? e.message : String(e);
     }
@@ -136,16 +156,16 @@ export function createShell(o) {
     refresh();
   }
 
-  /** The scan words: idle → when it last ran and Read again; running →
-   *  how far and Stop. Rebuilt only when its words change, so focus on
-   *  its button survives a poll. */
+  /** The check's words: idle → when it last ran and Check again; running →
+   *  how far and Stop. Rebuilt only when its words change, so focus on its
+   *  button survives a poll. */
   let scanSig = '';
   function renderScan() {
     const st = store.state;
     if (!st) return;
     const s = st.scan;
     const now = Date.now();
-    const sig = s.running ? `run|${s.scope}` : `idle|${s.finished ? 1 : 0}|${st.nodes}`;
+    const sig = s.running ? `run|${s.scope}` : `idle|${s.finished ? 1 : 0}|${st.nodes ? 1 : 0}`;
     if (s.running) {
       const frac = s.total ? s.done / s.total : 0;
       progress.style.transform = `scaleX(${Math.max(0.02, frac)})`;
@@ -154,10 +174,9 @@ export function createShell(o) {
       progress.style.transform = 'scaleX(0)';
       bar.classList.remove('bar--scanning');
     }
-    const what = scopeWords(s.scope);
     const words = s.running
-      ? `Reading ${what.toLowerCase()} · ${s.done} of ${s.total}`
-      : s.finished ? `${what} read ${fmtAge(s.finished, now)}` : st.nodes ? plural(st.nodes, 'answer') + ' held' : 'Nothing read yet';
+      ? `${scopeWords(s.scope)} · ${s.done} of ${s.total}`
+      : s.finished ? `Checked ${fmtAge(s.finished, now)}` : st.nodes ? 'Checked earlier' : 'Not checked yet';
     if (sig === scanSig) {
       const w = scanEl.querySelector('.scan__words');
       if (w) w.textContent = words;
@@ -168,16 +187,16 @@ export function createShell(o) {
       h('span', { class: 'scan__words' }, words),
       s.running
         ? h('button', { type: 'button', class: 'btn btn--quiet btn--sm', onclick: stopScan }, icon('stop'), 'Stop')
-        : h('button', { type: 'button', class: 'btn btn--quiet btn--sm', onclick: () => startScan('essentials'),
-          title: 'Read the 96 routes of the file again' }, icon('refresh'), st.nodes ? 'Re-read the file' : 'Read the file'));
+        : h('button', { type: 'button', class: 'btn btn--quiet btn--sm', onclick: () => startScan('checkup'),
+          title: 'Read your account and your support cases again. Nothing is changed.' },
+        icon('refresh'), st.nodes ? 'Check again' : 'Check my account'));
   }
 
-  /** What the last batch covered, in the file's words. @param {string | null | undefined} scope */
+  /** What is being read, in plain words. @param {string | null | undefined} scope */
   function scopeWords(scope) {
-    if (!scope || scope === 'essentials') return 'File';
-    if (scope.startsWith('branch:')) return 'Branch';
-    if (scope.startsWith('area:')) return 'Area';
-    return 'Batch';
+    if (!scope || scope === 'checkup') return 'Checking your account';
+    if (scope === 'essentials') return 'Reading the whole account';
+    return 'Reading';
   }
 
   // -- updates ------------------------------------------------------------------------------
@@ -191,13 +210,6 @@ export function createShell(o) {
     switcher.hidden = st.accounts.length < 2;
     const acct = st.accounts[st.account];
     acctEl.textContent = acct ? acct.id : '';
-    mount(modeEl, st.writes
-      ? [stamp('Writes on', 'bad', true), h('span', null, 'Reviewed requests can be sent.')]
-      : [stamp('Read-only', 'carbon'), h('span', null, 'Nothing is sent. Start with --allow-writes to send.')]);
-    const snaps = st.meta.snapshots;
-    snapEl.textContent = `Route map: captures ${snaps.captures ?? '?'}, crawl ${snaps.jsCrawl ?? '?'}, `
-      + `probe ${snaps.probe ?? '?'}, published spec ${snaps.publishedSpec ?? '?'}.`;
-    atlasCount.textContent = st.meta.endpoints.toLocaleString('en-US');
   }
 
   function buildTree() {
@@ -205,12 +217,10 @@ export function createShell(o) {
     if (!tree) return;
     treeBuilt = true;
     for (const key of [...links.keys()]) {
-      if (key.startsWith('file/') || key.startsWith('atlas')) links.delete(key);
+      if (key.startsWith('file/') || key.startsWith('atlas/')) links.delete(key);
     }
     mount(branchList, tree.essentials.map((b) => navItem('file/' + b.id, fileHash(b.id), b.title, true)));
-    mount(areaList,
-      navItem('atlas', atlasHash(), 'All areas'),
-      tree.areas.map((a) => navItem('atlas/' + a.id, atlasHash(a.id), a.name, true)));
+    mount(areaList, tree.areas.map((a) => navItem('atlas/' + a.id, atlasHash(a.id), a.name, true)));
     markCurrent();
   }
 
@@ -227,36 +237,35 @@ export function createShell(o) {
     if (!st) {
       if (store.stateError) {
         noticeEl.hidden = false;
-        noticeEl.textContent = `The panel server did not answer: ${store.stateError}. It may have stopped; start it again with python3 -I panel/server.py.`;
+        noticeEl.textContent = `The panel is not answering (${store.stateError}). It may have been closed; start it again.`;
       }
       return;
     }
     if (builtFor !== store.gen) buildAccount();
     if (store.tree && (!treeBuilt || branchList.childElementCount !== store.tree.essentials.length)) buildTree();
 
-    const sb = st.standing;
-    nameEl.textContent = sb && sb.name ? sb.name : (st.accounts[st.account]?.label || 'Your account');
+    const b = st.brief;
+    nameEl.textContent = b.name || st.standing.name || st.accounts[st.account]?.label || 'Your account';
+    wordEl.textContent = b.word;
+    wordEl.dataset.tone = b.tone;
     const sess = st.session.session;
     sessionEl.textContent = sess && typeof sess === 'object'
-      ? `Signed in as ${sess.email ?? 'unknown'}${sess.browser ? ' · ' + sess.browser : ''}`
-      : typeof sess === 'string' ? `Session: ${sess}` : 'No session yet';
+      ? `Signed in as ${sess.email ?? 'unknown'}${sess.browser ? ', through ' + sess.browser : ''}`
+      : typeof sess === 'string' ? sess : 'Not signed in yet';
 
+    setCount('fix', b.fix + b.check, b.fix ? 'bad' : 'warn');
+    setCount('cases', b.cases, 'quiet');
+    setCount('history', st.changes + st.writesSent, 'quiet');
     const a = st.attention;
-    setCount('', a.critical + a.high, a.critical ? 'bad' : a.high ? 'warn' : '');
-    setCount('asks', sb ? sb.pastDue + sb.dueNow : 0, sb && sb.pastDue ? 'bad' : 'warn');
-    setCount('register', st.changes + st.writesSent);
+    setCount('docket', a.critical + a.high, 'quiet');
     if (store.tree) {
-      for (const b of store.tree.essentials) {
+      for (const br of store.tree.essentials) {
         let n = 0;
-        let worst = '';
-        for (const l of b.leaves) {
+        for (const l of br.leaves) {
           const c = l.read?.sig?.counts;
-          if (!c) continue;
-          n += c.critical + c.high;
-          if (c.critical) worst = 'bad';
-          else if (c.high && !worst) worst = 'warn';
+          if (c) n += c.critical + c.high;
         }
-        setCount('file/' + b.id, n, worst);
+        setCount('file/' + br.id, n, 'quiet');
       }
       for (const ar of store.tree.areas) setCount('atlas/' + ar.id, ar.count, 'quiet');
     }
@@ -269,13 +278,16 @@ export function createShell(o) {
 
   function markCurrent() {
     if (!place) return;
-    const key = place.name === 'file' || place.name === 'atlas'
-      ? [place.name, ...place.parts.slice(0, 1)].join('/') : place.name;
+    const sub = place.name === 'file' || (place.name === 'atlas' && place.parts.length);
+    const key = sub ? [place.name, ...place.parts.slice(0, 1)].join('/') : place.name;
     for (const [k, { link }] of links) {
       if (k === key) link.setAttribute('aria-current', 'page');
       else link.removeAttribute('aria-current');
     }
-    if (place.name === 'atlas' && !atlas.open) atlas.open = true;
+    if (UNDER_THE_HOOD.includes(place.name) && !hood.open) {
+      auto = true;
+      hood.open = true;
+    }
   }
 
   /** @param {Place} p */
@@ -302,7 +314,7 @@ export function createShell(o) {
   function applyTheme(theme) {
     if (theme === 'system') delete document.documentElement.dataset.theme;
     else document.documentElement.dataset.theme = theme;
-    const words = { system: 'Theme: follows the system', light: 'Theme: paper', dark: 'Theme: night' }[theme];
+    const words = { system: 'Theme: follows your computer', light: 'Theme: light', dark: 'Theme: dark' }[theme];
     mount(themeBtn, icon(theme === 'system' ? 'auto' : theme === 'light' ? 'sun' : 'moon'), h('span', null, words));
     themeBtn.setAttribute('aria-label', `${words}. Change the theme.`);
   }

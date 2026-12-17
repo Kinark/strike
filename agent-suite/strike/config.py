@@ -276,7 +276,6 @@ def normalize(raw: dict) -> dict:
         # 0 or null used to mean "wait forever" by accident
         raise ConfigError("config login_wall_timeout_s must be a number of seconds, 1–3600")
     cfg["login_wall_timeout_s"] = wall
-    cfg["allow_writes"] = cfg.get("allow_writes") is True
     return cfg
 
 

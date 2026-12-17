@@ -1,6 +1,6 @@
 ---
 name: strike
-description: Explore and call the full Stripe Dashboard API — every one of the 5,219 routes, paths and gateway operations the Dashboard's own frontend uses (v1, ajax, appm and GraphQL gateway), with auth handled automatically. Use when the user asks about Stripe Dashboard capabilities, wants to read account data the public docs don't cover, or needs a route the published API doesn't have. Sessions auto-fetch from the browser, auto-refresh on expiry, read-only by default.
+description: Explore and call the full Stripe Dashboard API — every one of the 5,219 routes, paths and gateway operations the Dashboard's own frontend uses (v1, ajax, appm and GraphQL gateway), with auth handled automatically. Use when the user asks about Stripe Dashboard capabilities, wants to read account data the public docs don't cover, or needs a route the published API doesn't have. Sessions auto-fetch from the browser, auto-refresh on expiry; a write is sent when called.
 ---
 
 # strike — the complete Stripe Dashboard surface
@@ -76,7 +76,7 @@ address, and every answer is sized for a context window and says what it left ou
     and its persons, in one list, with the write and the form field that
     answers each item and the read that may already hold the value. A key
     like `interv_….…` is a risk review: no field answers it, its open task
-    does (or a support case). Reads the three source routes if the stored
+    does, or a message in a support case (see "Support cases"). Reads the three source routes if the stored
     copies are older than five minutes
 - **`call "<route>"`** — by route id, gateway op name, or pin name. Any
   spelling of a route works: a concrete path (`GET /v1/payouts/po_…` fills
@@ -103,13 +103,12 @@ address, and every answer is sized for a context window and says what it left ou
   and previewed, **nothing sent**. Values come from the user's saved details
   first, then from the account's own reads that hold the field by name (each
   value is shown with where it came from). It previews each write like
-  `dry_run` does and prints the exact `confirm=true` call; show the user the
-  preview, and send only on their word. It never fills: a person's own details
+  `dry_run` does and prints the exact call that sends it. It never fills: a person's own details
   from another read (only the saved details, and only for the
-  representative), bank details, terms acceptance, documents (upload first),
+  representative), bank details, terms acceptance, documents (it names the
+  upload and the exact field the `file_…` id goes in),
   a value Stripe refused, a role nobody fills yet, or a risk review. Each of
-  those is listed with why. Read-only config: the preview still shows, and
-  cannot be confirmed.
+  those is listed with why.
 - **`call "start"`** — the 96 curated reads at once (about 35 s;
   `"start/<branch>"` for one branch), stored as one answer keyed by route:
   `look 'r12["GET /v1/balance"]'`. It lists only the routes with news (a
@@ -155,15 +154,38 @@ that wants a document takes the `file_…` id it returns.
 
 ```
 call "POST /v1/files" args={"purpose": "account_requirement"} files={"file": "/abs/path/proof.pdf"} dry_run=true
-call … the same … confirm=true
+call … the same, without dry_run (sends it)
 ```
 
-The preview names each file with its size and sha256, never its bytes. The
-confirm re-reads the file, and a file changed since the preview is refused.
-Paths are absolute (or `~/…`). An upload, like every write, is never resent on a
-timeout or a 5xx, because it may have landed: check `GET /v1/files` first. Files Stripe already
+The preview names each file with its size and sha256, never its bytes.
+Paths are absolute (or `~/…`). An upload, like every write, is retried on a
+timeout or a 5xx, so it can land twice: `GET /v1/files` shows what Stripe holds. Files Stripe already
 holds (an Atlas packet, earlier uploads) are in `GET /v1/files` and can be reused
 by id. CLI: `--file file=/abs/path.pdf`.
+
+Where the id goes (from the published spec, not from a capture): an identity
+document takes it one level down, `verification[document][front]` (`[back]`
+for the other side); a `…[files]` slot is a list, `{"documents":
+{"bank_account_ownership_verification": {"files": ["file_…"]}}}`. Purposes:
+`identity_document` for a person, `additional_verification` for the company's
+own document, `account_requirement` for a `documents[…]` slot. `call
+"prepare"` names both for every open document.
+
+### Support cases
+
+```
+call "GET /ajax/support/copilot/support_conversations"                      the cases
+call "GET /ajax/support/copilot/support_conversations/sco_…"                one case, with its messages
+call "POST /ajax/support/copilot/support_conversations/{support_conversation}" args={"support_conversation": "sco_…", "message": "…"}
+call "POST /ajax/support/create_case" …                                     a new case
+```
+
+The third line adds a message to an existing case (captured 2/13). Stripe
+stores the message with its line breaks collapsed to spaces, so write it as
+one paragraph or mark the breaks yourself (the panel marks them ` ¶ `). The
+new message is **not** in the response and not in an immediate re-read of
+the case: it shows up later. Do not send it again because the re-read lacks
+it. Whether a closed case takes a message was not measured.
 
 ### What changed, and who did it
 
@@ -231,7 +253,9 @@ Raw JSON for scripts: `search`, `ask`, `get`, `groups`, `schema`, `status`,
 - **Auth per transport** (measured, from the foundation): `/v1` → `Bearer uk_live…`
   + csrf; `/ajax` → cookie + csrf + Bearer; **gateway → the literal
   `Authorization: STRIPE-V2-SIG` + `Session-Key` + cookie + csrf +
-  `Stripe-Version: <internal>`**. Never send `Bearer` to the gateway — it is
+  `Stripe-Version: <internal>`**. A Dashboard path outside all three (four
+  POSTs: `/conversations/api/v2/…`, `/sessions/handoff…`) goes with cookie +
+  csrf and no `Authorization` (assumed, not measured). Never send `Bearer` to the gateway — it is
   *accepted* and silently answers for the **sandbox** while every header says
   live (measured 2026-12-04). The suite always sends STRIPE-V2-SIG and
   liveness-checks every answer (`livemode`, `wksp_` vs `wksp_test_`).
@@ -248,38 +272,36 @@ Raw JSON for scripts: `search`, `ask`, `get`, `groups`, `schema`, `status`,
 - **Body shapes**: `/v1` and `/ajax` writes are form-encoded; the gateway is
   JSON; `POST /v1/files` is multipart on files.stripe.com with the `/v1` auth
   (the only host besides the Dashboard that the suite sends credentials to).
-  Captured examples are replayed for queries only.
+  A captured gateway document is sent as captured; captured variables fill
+  the ones you do not pass.
 
-## The safety rails (don't fight them — they're load-bearing)
+## The rails (don't fight them — they're load-bearing)
 
-- **Read-only by default.** Writes need `allow_writes: true` in the config,
-  then a per-call preview: `dry_run: true` → show the user the exact request →
-  `confirm: true` with the same arguments. The confirm is checked against the
-  preview: changed arguments, a second use, or ten minutes gone, and it is refused.
-  The preview re-reads the object the write edits: fields already live are listed
-  and not sent, the rest show `before → after`. If the live object changes before
-  the confirm, the request is different and the confirm is refused — preview again.
-  Nested arguments are fine: `{"business_profile": {"url": …}}` goes out as
-  `business_profile[url]`.
-- **A write is sent once.** A 5xx or a timeout does not say whether it landed,
-  so it is never resent: the answer says `UNSURE:` and names the read to check.
-  Read it before sending anything again; a second send can be a second case,
-  refund or file.
-- **Gateway mutations are defused, unless hand-verified.** On 2026-12-12,
-  replaying the captured example of an all-optional-argument mutation
-  EXECUTED it — eleven writes, one of which deleted the session's own IAM
-  token. The suite never sends a mutation a replayable document: the
-  operation signature is kept and the selection set replaced by
-  `{ __typename }`, so validation names the required variables and nothing
-  executes. The exception is a short list checked by hand (`verified.py`; the
-  card says "verified mutation"): each sends its own listed document with only
-  its listed variables, through the same dry_run → confirm path as a REST
-  write. Today: acknowledging a health insight and clearing that again.
-- **Session-surface routes are quarantined** (proven twice: `/ajax/sessions`,
-  `/ajax/invalidate_session` killed the sessions probing them). Catalogued,
-  never called.
-- **Third-party endpoints** (errors.stripe.com beacons etc.) are catalogued,
-  never called.
+- **A write is sent when called.** `dry_run: true` shows the exact request
+  without sending it. The preview re-reads the object and marks which values
+  are `already live`; they are sent all the same. Nested arguments are fine:
+  `{"business_profile": {"url": …}}` goes out as `business_profile[url]`.
+- **Every value given is sent.** A write is not trimmed to what differs, and
+  a 429, 5xx or timeout is retried like a read: a retried send can be a second
+  case, refund or file.
+- **Gateway mutations send their captured document.** A captured mutation
+  executes when called (on 2026-12-12 replaying one deleted the session's own
+  IAM token: dry_run first if unsure what it does). A short list checked by
+  hand (`verified.py`; the card says "verified mutation") sends its own listed
+  document with only its listed variables instead. Today: acknowledging a
+  health insight and clearing that again.
+- **A gateway address with no captured document takes yours.** Seven write
+  addresses were seen without a document (their card says so), and the bare
+  `POST /graphql` and `POST /graphql/multiregion` have none by nature: pass
+  `document="mutation X(…) {…}"` with `variables`. The operation name is read
+  from the document. Without one the call is refused before anything is sent.
+- **Dashboard pages are callable.** 27 `GET` routes answer HTML, not JSON:
+  the answer is stored like any other, and there is little to read in it.
+- **Session routes are callable.** `/ajax/sessions` and
+  `/ajax/invalidate_session` signed out the sessions probing them: the next call
+  then fetches a fresh one from the browser.
+- **Third-party endpoints** (errors.stripe.com beacons etc.) are called on their
+  own host with no Stripe credentials.
 - **Liveness is checked on every answer** — the first line of a `call` says
   `live`, or `TEST — sandbox data, not the live account`.
 - **Responses stay out of your context and out of the repo**: bodies live

@@ -73,7 +73,7 @@
         h("p", null, "Sessions come from your own logged-in browser. A 401 or a redirect to the login page means the session expired: fetch a fresh one. Never paste session values into a page, a ticket or a log.")),
 
       section("suite", "Calling from an agent",
-        h("p", null, "The agent suite in this repo handles sessions, headers and liveness checks for you, and is read-only unless you opt in to writes:"),
+        h("p", null, "The agent suite in this repo handles sessions, headers and liveness checks for you, and sends a write when called (dry_run=true shows it first):"),
         block("python3 -I agent-suite/cli.py call 'GET /v1/account'\npython3 -I agent-suite/cli.py ask 'where are webhooks configured'"),
         h("p", { class: "fine-print", text: "Snapshot: captures " + c.snapshots.captures + ", JS crawl " + c.snapshots.jsCrawl + ", published spec " + c.snapshots.publishedSpec + "." }))
     );

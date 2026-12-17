@@ -5,7 +5,7 @@ per-account engine) — deterministic, no wire, no session.
     python3 -I agent-suite/tests/test_account.py
 
 The engine tests replace the transport's wire with a recording fake, so the
-write path (preview → confirm → exactly one request) is exercised end to end
+write path (a write sends exactly one request) is exercised end to end
 without a single byte leaving the machine. Fixture ids and keys are built by
 concatenation so this file itself stays clean under the scrub gate.
 """
@@ -37,7 +37,6 @@ from strike import tree as tree_mod  # noqa: E402
 from strike import catalog as cat_mod  # noqa: E402
 from strike import session as sess_mod  # noqa: E402
 from strike import transport as tr_mod  # noqa: E402
-from strike import upload as upload_mod  # noqa: E402
 
 
 def _no_browser(*_a, **_k):
@@ -395,12 +394,15 @@ class TestTree(unittest.TestCase):
         self.assertEqual(kind("GET /v1/account"), "read")
         self.assertEqual(kind("POST /v1/account"), "write")
         self.assertEqual(kind("DELETE /v1/webhook_endpoints/{webhook_endpoint}"), "delete")
-        self.assertEqual(kind("POST /ajax/invalidate_session"), "session")
+        self.assertEqual(kind("POST /ajax/invalidate_session"), "write")
         self.assertEqual(kind("GET /{account}"), "page")
         self.assertEqual(kind("POST /v1/files"), "upload")
-        self.assertTrue(all(tree_mod.route_kind(r) == "external" for r in CAT.rows if r["tp"]))
+        self.assertTrue(all(tree_mod.route_kind(r) in ("read", "write", "delete")
+                            for r in CAT.rows if r["tp"]))
+        # read on request, never swept by a scan
+        self.assertFalse(any(tree_mod.is_bulk_readable(r) for r in CAT.rows if r["tp"] or r["sess"]))
         # the gateway's own addresses carry no operation: listed, never read
-        # (the full read of 2026-12-15 planned all three and the interlock refused them)
+        # (the full read of 2026-12-15 planned all three; none has a document)
         for rid in ("POST /graphql", "POST /graphql/multiregion", "POST /graphql/onlinelz"):
             self.assertEqual(kind(rid), "gateway", rid)
             self.assertFalse(tree_mod.is_read(CAT.by_id[rid]), rid)
@@ -465,7 +467,7 @@ class FakeMgr:
         return {"session": self.s.describe(), "browser": "firefox"}
 
 
-def make_engine(allow_writes: bool):
+def make_engine():
     tmp = tempfile.mkdtemp(prefix="panel-test-")
     cfg = {"account_id": ACCT, "expected_email": "a@example.com",
            "session": {"browser": "firefox", "dir": tmp, "name": "t"},
@@ -475,7 +477,7 @@ def make_engine(allow_writes: bool):
     tr = tr_mod.Transport(FakeMgr(cfg), rate_rps=0, client="panel")
     wire = FakeWire()
     tr._wire = wire
-    e = eng.Engine(cfg, {"id": ACCT, "label": "Test"}, CAT, TREE, allow_writes, transport=tr)
+    e = eng.Engine(cfg, {"id": ACCT, "label": "Test"}, CAT, TREE, transport=tr)
     return e, wire
 
 
@@ -487,7 +489,7 @@ def no_secrets(testcase, obj):
 
 class TestEngineReads(unittest.TestCase):
     def setUp(self):
-        self.e, self.wire = make_engine(False)
+        self.e, self.wire = make_engine()
 
     def test_read_stores_the_full_answer(self):
         entry = self.e.read("GET /v1/account")
@@ -536,33 +538,39 @@ class TestEngineReads(unittest.TestCase):
         self.assertEqual(out, {"ids": ["a"], "n": 10, "id": "123", "s": "hi", "b": True})
 
 
-class TestEngineWritesReadOnly(unittest.TestCase):
+class TestEngineWrites(unittest.TestCase):
     def setUp(self):
-        self.e, self.wire = make_engine(False)
+        self.e, self.wire = make_engine()
 
     def test_preview_shows_the_diff_and_sends_no_write(self):
         pv = self.e.preview("POST /v1/account", {"business_dba": "New name", "email": "a@example.com"})
         self.assertEqual([(c["field"], c["before"], c["after"]) for c in pv["changes"]],
                          [("business_dba", "Old name", "New name")])
         self.assertEqual(pv["unchanged"], ["email"])
-        self.assertEqual(pv["request"]["body"], "business_dba=New+name")
-        self.assertFalse(pv["sendable"])
-        self.assertIn("read-only", pv["why"])
+        self.assertEqual(pv["request"]["body"], "business_dba=New+name&email=a%40example.com")
+        self.assertTrue(pv["sendable"])
         self.assertEqual(self.wire.sent("POST"), [])
         self.assertEqual(len(self.wire.sent("GET")), 1)              # the fresh twin read
         no_secrets(self, pv)
 
-    def test_confirm_is_refused_read_only(self):
-        pv = self.e.preview("POST /v1/account", {"business_dba": "New name"})
-        with self.assertRaises(eng.Forbidden):
-            self.e.confirm(pv["token"])
-        self.assertEqual(self.wire.sent("POST"), [])
-        self.assertEqual(self.wire.account["business_dba"], "Old name")
+    def test_a_write_sends_every_value_given(self):
+        res = self.e.write("POST /v1/account", {"business_dba": "New name", "email": "a@example.com"})
+        self.assertTrue(res["sent"] and res["ok"])
+        self.assertEqual(self.wire.sent("POST"), [("POST", "/v1/account",
+                                                   b"business_dba=New+name&email=a%40example.com")])
+        self.assertEqual(res["unchanged"], ["email"])                 # shown, still sent
+        self.assertEqual(self.wire.account["business_dba"], "New name")
+        self.assertEqual(res["reread"]["status"], 200)                # live state read again
+        self.assertEqual([w["id"] for w in self.e.writes], ["POST /v1/account"])
+        no_secrets(self, res)
 
-    def test_nothing_to_change_issues_no_token(self):
+    def test_a_value_already_live_is_sent_anyway(self):
         pv = self.e.preview("POST /v1/account", {"email": "a@example.com"})
-        self.assertIsNone(pv["token"])
-        self.assertIn("nothing to send", pv["why"])
+        self.assertTrue(pv["token"])
+        self.assertEqual(pv["unchanged"], ["email"])
+        res = self.e.write("POST /v1/account", {"email": "a@example.com"})
+        self.assertTrue(res["sent"])
+        self.assertEqual(self.wire.sent("POST"), [("POST", "/v1/account", b"email=a%40example.com")])
 
     def test_missing_path_parameter_is_named(self):
         with self.assertRaises(eng.Refused) as cm:
@@ -573,100 +581,24 @@ class TestEngineWritesReadOnly(unittest.TestCase):
         with self.assertRaises(eng.Refused):
             self.e.preview("GET /v1/account", {})
 
-
-class TestEngineWritesEnabled(unittest.TestCase):
-    def setUp(self):
-        self.e, self.wire = make_engine(True)
-
-    def test_confirm_sends_exactly_the_previewed_request_once(self):
-        pv = self.e.preview("POST /v1/account", {"business_dba": "New name", "email": "a@example.com"})
-        self.assertTrue(pv["sendable"])
-        self.assertEqual(self.wire.sent("POST"), [])                  # preview alone sends nothing
-        res = self.e.confirm(pv["token"])
-        self.assertTrue(res["ok"])
-        self.assertEqual(self.wire.sent("POST"), [("POST", "/v1/account", b"business_dba=New+name")])
-        self.assertEqual(self.wire.account["business_dba"], "New name")
-        self.assertEqual(res["reread"]["status"], 200)                # live state read again
-        self.assertEqual([w["id"] for w in self.e.writes], ["POST /v1/account"])
-        no_secrets(self, res)
-        with self.assertRaises(eng.Refused):                          # single use
-            self.e.confirm(pv["token"])
-        self.assertEqual(len(self.wire.sent("POST")), 1)
-
     def test_unknown_token_is_refused(self):
         with self.assertRaises(eng.Refused):
             self.e.confirm("not-a-token")
         self.assertEqual(self.wire.sent("POST"), [])
 
-    def test_a_request_that_changed_after_preview_is_refused(self):
+    def test_a_token_is_spent_by_its_one_send(self):
         pv = self.e.preview("POST /v1/account", {"business_dba": "New name"})
-        self.e._pending[pv["token"]]["args"]["business_dba"] = "Something else"
+        self.e.confirm(pv["token"])
         with self.assertRaises(eng.Refused):
             self.e.confirm(pv["token"])
-        self.assertEqual(self.wire.sent("POST"), [])
+        self.assertEqual(len(self.wire.sent("POST")), 1)
 
-    def test_expired_preview_is_refused(self):
-        pv = self.e.preview("POST /v1/account", {"business_dba": "New name"})
-        self.e._pending[pv["token"]]["at"] -= eng.PREVIEW_TTL_S + 1
-        with self.assertRaises(eng.Refused):
-            self.e.confirm(pv["token"])
-        self.assertEqual(self.wire.sent("POST"), [])
-
-    def test_interlock_blocks_any_write_that_was_not_confirmed(self):
-        # straight at the transport
-        with self.assertRaises(eng.Refused):
-            self.e.tr.call("POST", "/v1/account", "v1", body={"business_dba": "x"})
-        # through the suite's own builder, with its confirm flag set
-        with self.assertRaises(eng.Refused):
-            self.e.cb.build("POST /v1/account", args={"business_dba": "x"}, confirm=True)
-        # a gateway document that is not a query — however it is spelled
-        for doc in ("mutation M { deleteThing(id: 1) { id } }",
-                    "# query\nmutation M { deleteThing { id } }",
-                    'fragment F on T { id } mutation M { del(n: "{") { ...F } }',
-                    "query Q { a } mutation M { b }", "not graphql at all {"):
-            with self.assertRaises(eng.Refused, msg=doc):
-                self.e.tr.call("POST", "/graphql", "gateway", form=False,
-                               body={"query": doc}, opname="M")
-        # an upload armed for its text fields only: the file digest is part of the key
-        up = upload_mod.Upload("file", "/x/proof.pdf", "proof.pdf", "application/pdf",
-                               3, "ab" * 32, b"abc")
-        with self.e.tr.armed("POST", "/v1/files", {"purpose": "x"}):
-            with self.assertRaises(eng.Refused):
-                self.e.tr.call("POST", "/v1/files", "v1", body={"purpose": "x"},
-                               files={"file": up}, host="files.stripe.com")
-        # an arming is spent by the one call it was for, sent or refused
-        with self.e.tr.armed("POST", "/v1/account", {"business_dba": "x"}):
-            with self.assertRaises(eng.Refused):
-                self.e.tr.call("POST", "/v1/account", "v1", body={"business_dba": "y"})
-            with self.assertRaises(eng.Refused):
-                self.e.tr.call("POST", "/v1/account", "v1", body={"business_dba": "x"})
-        with self.assertRaises(eng.Refused):
-            self.e.preview("POST /v1/files", {"purpose": "x"})
-        self.assertEqual(self.wire.calls, [])
-
-    def test_the_defused_shape_is_not_a_write(self):
-        # it selects nothing, so nothing can resolve: it needs no arming
-        res = self.e.tr.call("POST", "/graphql", "gateway", form=False,
-                             body={"query": "mutation M($a: In = {b: 1}) { __typename }"})
-        self.assertEqual(res["status"], 200)
-        self.assertEqual(len(self.wire.calls), 1)
-
-    def test_an_armed_upload_carries_its_digest(self):
-        up = upload_mod.Upload("file", "/x/proof.pdf", "proof.pdf", "application/pdf",
-                               3, "ab" * 32, b"abc")
-        with self.e.tr.armed("POST", "/v1/files", {"purpose": "x"}, {"file": up}):
-            res = self.e.tr.call("POST", "/v1/files", "v1", body={"purpose": "x"},
-                                 files={"file": up}, host="files.stripe.com")
-        self.assertEqual(res["status"], 404)      # the fake does not route it; it left
-        self.assertEqual(len(self.wire.calls), 1)
-
-    def test_gateway_mutations_are_described_never_sent(self):
+    def test_a_gateway_mutation_carries_its_captured_document(self):
         rid = "POST /graphql/multiregion?name=AcceptInviteMutation"
-        pv = self.e.preview(rid, {"anything": "x"})
-        self.assertFalse(pv["sendable"])
-        self.assertIsNone(pv["token"])
-        self.assertIn("__typename", pv["request"]["document"])
-        self.assertEqual(pv["request"]["documentSource"], "defused")
+        pv = self.e.preview(rid, {})
+        self.assertTrue(pv["sendable"])
+        self.assertTrue(pv["request"]["document"].lstrip().startswith("mutation"))
+        self.assertEqual(pv["request"]["documentSource"], "captured")
         self.assertEqual(self.wire.calls, [])
         no_secrets(self, pv)
 
@@ -693,7 +625,7 @@ class TestConfig(unittest.TestCase):
             self.assertEqual([a["id"] for a in cfg["accounts"]], [ACCT, other])
             self.assertEqual(cfg["stripe_version_v1"], "2025-06-30.basil")
             self.assertEqual(cfg["login_wall_timeout_s"], 300)
-            self.assertIs(cfg["allow_writes"], False)
+            self.assertNotIn("allow_writes", cfg)
 
     def test_no_config_file_is_needed(self):
         with tempfile.TemporaryDirectory() as d:
@@ -716,7 +648,7 @@ class TestConfig(unittest.TestCase):
             self.assertIsNone(cfg["expected_email"])
             self.assertEqual(cfg["session"]["browser"], "auto")
             self.assertEqual(cfg["origin"]["account_id"], "default")
-            self.assertIs(cfg["allow_writes"], False)
+            self.assertNotIn("allow_writes", cfg)
 
     def test_which_file_wins(self):
         with tempfile.TemporaryDirectory() as d:
@@ -755,8 +687,7 @@ class TestConfig(unittest.TestCase):
     def test_values_are_checked_not_echoed(self):
         base = {"account_id": ACCT, "expected_email": "a@example.com",
                 "session": {"browser": "firefox"}}
-        cfg = config_mod.normalize(dict(base, allow_writes="true"))
-        self.assertIs(cfg["allow_writes"], False)          # only a real true opens writes
+        cfg = config_mod.normalize(dict(base))
         self.assertTrue(cfg["session"]["dir"].startswith(f"/tmp/strike-{os.getuid()}/"))
         for bad in (dict(base, account_id="not-an-account"),
                     dict(base, session={"browser": "not a browser!"}),
@@ -880,8 +811,8 @@ class PanelWire(FakeWire):
                 self.live -= 1
 
 
-def panel_engine(allow_writes=False, delay=0.0):
-    e, _ = make_engine(allow_writes)
+def panel_engine(delay=0.0):
+    e, _ = make_engine()
     wire = PanelWire(delay)
     e.tr._wire = wire
     return e, wire
@@ -945,7 +876,7 @@ class TestPanelEngine(unittest.TestCase):
         self.assertEqual(e.preview("POST /v1/account", {"business_dba": "N"})["target"], {})
 
     def test_a_discarded_preview_cannot_be_confirmed(self):
-        e, wire = panel_engine(allow_writes=True)
+        e, wire = panel_engine()
         pv = e.preview("POST /v1/account", {"business_dba": "New name"})
         e.discard(pv["token"])
         e.discard("no-such-token")                       # harmless
@@ -953,22 +884,19 @@ class TestPanelEngine(unittest.TestCase):
             e.confirm(pv["token"])
         self.assertEqual(wire.sent("POST"), [])
 
-    def test_a_write_that_may_have_landed_is_on_the_record(self):
+    def test_a_failed_write_is_on_the_record(self):
         for how in ("502", "timeout"):
-            e, wire = panel_engine(allow_writes=True)
+            e, wire = panel_engine()
             wire.post_fails = how
-            pv = e.preview("POST /v1/account", {"business_dba": "New name"})
             if how == "502":
-                res = e.confirm(pv["token"])
+                res = e.write("POST /v1/account", {"business_dba": "New name"})
                 self.assertEqual(res["status"], 502)
-                self.assertTrue(res["unsure"])
+                self.assertNotIn("unsure", res)
             else:
-                with self.assertRaises(eng.TransportError) as cm:
-                    e.confirm(pv["token"])
-                self.assertTrue(cm.exception.unsure)
-            self.assertEqual(len(wire.sent("POST")), 1, f"{how}: sent once, never resent")
+                with self.assertRaises(eng.TransportError):
+                    e.write("POST /v1/account", {"business_dba": "New name"})
             self.assertEqual(len(e.writes), 1)
-            self.assertTrue(e.writes[0]["unsure"], how)
+            self.assertNotIn("unsure", e.writes[0])
 
 
 if __name__ == "__main__":

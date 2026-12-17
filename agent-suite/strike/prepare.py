@@ -27,6 +27,7 @@ from __future__ import annotations
 import json
 import re
 
+from . import cases as cases_mod
 from . import remedies
 from . import requirements as req_mod
 from . import shape
@@ -34,7 +35,7 @@ from . import vault as vault_mod
 
 BUSINESS_PREFIXES = ("company[", "business_profile[")
 PERSONAL_PREFIXES = ("individual[", "representative[", "owners[", "directors[", "executives[")
-DOC_RE = re.compile(r"\[(verification|documents?|additional_document|document)\]")
+DOC_RE = re.compile(r"^documents\[|\[(verification|documents?|additional_document|document)\]")
 MAX_SOURCES = 2         # reads tried per field
 MAX_READS = 8           # reads one prepare runs
 MAX_VALUE = 500         # a longer string is not a form value
@@ -55,7 +56,8 @@ def _why_not(row: dict) -> str:
     field = t.get("field") or ""
     if t.get("intervention"):
         return (f"a risk review, not a form field: its open task is in {req_mod.RISK_STATUS_ROUTE}; "
-                f"answer it there or through a support case ({remedies.CASE})")
+                f"answer it there, in an open support case ({cases_mod.REPLY_ROUTE}, field "
+                f"message) or in a new one ({remedies.CASE})")
     if row["errors"]:
         codes = [e["code"] for e in row["errors"] if e.get("code")]
         return (f"Stripe refused what was sent ({', '.join(codes) or 'no code'}): "
@@ -69,8 +71,11 @@ def _why_not(row: dict) -> str:
     if field.startswith("tos_acceptance"):
         return "accepting Stripe's terms is the user's own act; it is not prefilled"
     if DOC_RE.search(field):
-        return (f'a document: upload it with call "{remedies.FILES}" files={{"file": '
-                f'"/abs/path"}} (a write), then pass the file_… id in {field}')
+        name, many = req_mod.file_field(field)
+        return (f'a document: upload it with call "{remedies.FILES}" args={{"purpose": '
+                f'"{req_mod.upload_purpose(row["key"]) or "account_requirement"}"}} '
+                f'files={{"file": "/abs/path"}}, then pass the file_… id in {name}'
+                + (" (a list)" if many else ""))
     return ""
 
 

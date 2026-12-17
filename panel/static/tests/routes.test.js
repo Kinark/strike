@@ -5,13 +5,15 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   parseHash, routeHash, fileHash, atlasHash, findHash, stepLink, pathParams, splitRoute,
-  stripeLink, safeDecode, confirmWord,
+  stripeLink, safeDecode, outsideLink, caseHash, PLACES, UNDER_THE_HOOD,
 } from '../js/lib/routes.js';
 
 test('every place parses, with its parts and query', () => {
   assert.deepEqual(parseHash(''), { name: '', parts: [], query: {}, args: {} });
   assert.equal(parseHash('#/').name, '');
   assert.equal(parseHash('#/asks').name, 'asks');
+  for (const plain of ['fix', 'cases', 'outside', 'details', 'history']) assert.equal(parseHash('#/' + plain).name, plain);
+  assert.deepEqual(parseHash('#/cases/sco_1').parts, ['sco_1']);
   assert.deepEqual(parseHash('#/file/money').parts, ['money']);
   assert.deepEqual(parseHash('#/atlas/payments').parts, ['payments']);
   assert.equal(parseHash('#/find?q=roll%20key').query.q, 'roll key');
@@ -22,7 +24,9 @@ test('the first panel\'s addresses still land', () => {
   assert.equal(parseHash('#/b/money').name, 'file');
   assert.equal(parseHash('#/a/payments').name, 'atlas');
   assert.equal(parseHash('#/requirements').name, 'asks');
-  assert.equal(parseHash('#/changes').name, 'register');
+  assert.equal(parseHash('#/changes').name, 'history');
+  assert.equal(parseHash('#/register').name, 'history');
+  assert.equal(parseHash('#/standing').name, 'docket');
   assert.equal(parseHash('#/search?q=x').name, 'find');
 });
 
@@ -56,7 +60,7 @@ test('place helpers encode what they are given', () => {
 
 test('a finding\'s next step becomes a panel link, or nothing', () => {
   assert.deepEqual(stepLink({ verb: 'look', at: 'requirements' }), { href: '#/asks', text: 'What Stripe asks' });
-  assert.deepEqual(stepLink({ verb: 'look', at: 'attention' }), { href: '#/', text: 'Standing' });
+  assert.deepEqual(stepLink({ verb: 'look', at: 'attention' }), { href: '#/docket', text: 'All findings' });
   const one = stepLink({ verb: 'call', at: 'GET /v1/payouts/{payout}', fill: 'payout' }, ['po_1AbC']);
   assert.deepEqual(parseHash(one?.href ?? '').args, { payout: 'po_1AbC' }, 'one owner fills its param');
   const many = stepLink({ verb: 'call', at: 'GET /v1/payouts/{payout}', fill: 'payout' }, ['po_1', 'po_2']);
@@ -89,11 +93,18 @@ test('only https Stripe hosts are offered as outside links', () => {
   assert.equal(stripeLink(42), null);
 });
 
-test('a delete is confirmed by the id the preview names, never the form', () => {
-  const route = 'DELETE /v1/customers/{customer}/tax_ids/{id}';
-  assert.equal(confirmWord(route, { customer: 'cus_1', id: 'txi_9' }), 'txi_9', 'the innermost id names the thing deleted');
-  assert.equal(confirmWord(route, { customer: 'cus_1' }), 'cus_1');
-  assert.equal(confirmWord('DELETE /v1/accounts/{account}', { account: 'acct_x' }), 'DELETE', 'the account id is not a confirmation');
-  assert.equal(confirmWord('DELETE /v1/webhook_endpoints/{id}', undefined), 'DELETE');
-  assert.equal(confirmWord('DELETE /v1/webhook_endpoints/{id}', { id: '' }), 'DELETE');
+test('a link out of the panel is https or mail, never a script', () => {
+  assert.equal(outsideLink('https://www.consumerfinance.gov/complaint/'), 'https://www.consumerfinance.gov/complaint/');
+  assert.equal(outsideLink('mailto:complaints@stripe.com'), 'mailto:complaints@stripe.com');
+  for (const bad of ['javascript:alert(1)', 'http://example.com/', 'data:text/html,x', '/relative', '', null, 7]) {
+    assert.equal(outsideLink(bad), null, String(bad));
+  }
+});
+
+test('the plain pages lead, and the raw ones are marked as under the hood', () => {
+  assert.deepEqual(PLACES.slice(0, 4), ['', 'fix', 'cases', 'outside']);
+  for (const p of UNDER_THE_HOOD) assert.ok(PLACES.includes(p), p);
+  for (const p of ['', 'fix', 'cases', 'outside', 'details', 'history']) assert.ok(!UNDER_THE_HOOD.includes(p), p);
+  assert.equal(caseHash('sco 1'), '#/cases/sco%201');
+  assert.equal(caseHash(), '#/cases');
 });

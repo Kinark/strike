@@ -75,8 +75,7 @@ On Linux only Firefox can be read (including Firefox 147+'s
   4. `agent-suite/local/config.json` (gitignored)
   5. an older `panel/local/config.json`
 
-  The environment overrides the file. `allow_writes` is only ever set in a
-  file, never by a plugin setting.
+  The environment overrides the file.
 
 The session directory (default `/tmp/strike-<uid>/session`, 0700) holds the
 credentials. They are never printed, logged or returned by any tool.
@@ -159,10 +158,42 @@ proof, so check the value before sending it.
 the published spec names as the operation's own server, with the `/v1` auth.
 `call "POST /v1/files" args={"purpose": …} files={"file": "/abs/path"}`: the file
 is read once (regular files only, 32 MiB cap on what the suite holds), the
-preview shows name/type/size/sha256, and a confirm whose file bytes changed is
-refused. An upload, like every write, is never resent on a 5xx or a timeout. The transport sends
+preview (`dry_run`) shows name/type/size/sha256, and a call without `dry_run`
+sends it. An upload, like every write, retries a 5xx or a timeout. The transport sends
 credentials only to the Dashboard and an allowlist of API hosts
 (`files.stripe.com`).
+
+The `file_…` id then goes in the field that asked for it, and
+`requirements.file_field` knows which: an identity document one level down
+(`verification[document][front]`), a `…[files]` slot as a list. Both come from
+the published spec, not from a capture. `requirements.upload_purpose` picks
+the purpose from the requirement's key. `engine.attach` does the two calls in
+order for the panel and stops when the upload fails; an agent makes them
+itself (`call "prepare"` names both).
+
+### Support cases
+
+`POST /ajax/support/copilot/support_conversations/{support_conversation}` with
+`message` adds a message to an existing case (captured 2/13). The capture shows
+two things a caller has to know. Stripe stores the message with its line
+breaks collapsed, so `cases.reply_text` joins paragraphs with ` ¶ ` before the
+panel sends one (an agent's value goes as given). And the new message is absent
+from the response and from an immediate re-read, so the engine remembers what
+it sent (`engine.reply`, in memory, per run) and `cases.analyse` shows it as
+`pending` until a message of the owner's with the same opening appears in
+Stripe's copy.
+
+### Addresses without a captured request
+
+Seven gateway write addresses were captured without their document, and the
+gateway's own addresses (`POST /graphql`, `POST /graphql/multiregion`) have
+none by nature. They build when the caller passes `document=`: the operation
+name is read from the document, the auth is the gateway's. Without one the
+call is refused before anything is sent. Four Dashboard `POST`s outside `/v1`,
+`/ajax` and the gateway (`/conversations/api/v2/…`, `/sessions/handoff…`) go
+form-encoded with cookie + csrf and no `Authorization`: their body shape and
+auth were not captured, so both are assumed. The 27 Dashboard pages (`GET`,
+HTML) are called like any read.
 
 ### What changed, and who did it
 
@@ -174,45 +205,39 @@ like, and the handshake guide tells agents to read them before asking the user.
 
 ## Safety model
 
-- **Read-only by default.** Writes need `allow_writes: true` in the local
-  config, then a per-call flow: `dry_run: true` → the exact wire preview →
-  `confirm: true` with the same arguments. A REST write goes through the same
-  engine path as the panel's: the preview re-reads the object it edits and sends
-  only the fields that differ; the confirm previews again and is refused if the
-  request would no longer be the one shown (the live object changed meanwhile).
-- **The interlock.** The transport sends a write only when a confirm armed it
-  for exactly that method, path, body and file digests — whatever code holds
-  the transport. A 429 pauses every call for its `Retry-After`; reads retry,
-  writes do not.
-- **Gateway mutations are defused, unless hand-verified.** Replaying a captured
-  mutation document once executed eleven writes (2026-12-12 incident). The suite
-  keeps the operation signature and replaces the selection set with
-  `{ __typename }`; validation names the required variables, nothing executes.
-  The exception is `strike/verified.py`: a checked-in list (two today:
+- **A write is sent when called.** No opt-in, no confirm. `dry_run: true` shows
+  the exact wire request without sending it. A REST write goes through the same
+  engine path as the panel's: it reads the object it edits, to show what changes,
+  and sends every value given. A 429 pauses every call for its `Retry-After`;
+  reads and writes retry 429, 5xx and timeouts alike, three attempts.
+- **The engine knows a repeat.** `engine.write(..., again=False)` (the panel's
+  buttons) does not send what was sent in the last ten minutes when that landed, never
+  got an answer or is still on its way: the receipt has `sent: false` and `repeat`
+  (`state`, `ago`, `says`), and the caller asks. The default `again=True` sends, and an
+  agent's `call` does not go through this at all. `transport.watched(Watch())` lets a
+  caller see which attempt a send is on (`attempt`, `of`, `why`, `left`) and `stop()`
+  it: no further attempt, no further wait; an attempt already out is not recalled.
+- **Gateway mutations send their captured document.** Replaying a captured
+  mutation document executes it (eleven writes on 2026-12-12), so calling one is
+  a real change; `dry_run` first when unsure. A caller may pass its own
+  `document`. `strike/verified.py` is a checked-in list (two today:
   `AcknowledgeHealthInsightMutation` and its undo,
-  `ClearHealthInsightSuppressionMutation`). Each has a document written and
-  checked by hand against the Dashboard's schema, the variables it may send (an
-  undeclared one is refused, enums are checked), the read that shows the object
-  after the send, and the mutation that undoes it. A listed mutation goes through
-  the same `dry_run` → `confirm` as a REST write and is sent once; its card says
-  "verified". Anything not on the list stays defused.
-- **Session-surface routes are quarantined** (12 routes proven to kill the
-  session that probes them). Third-party endpoints are catalogued, never
-  called: a host is third-party unless the published spec names it as the
-  operation's own server, and `files.stripe.com` is the only one that does.
-  Credentials go to the Dashboard and that one API host, nowhere else. Every
-  call's first line carries its liveness.
-- **A write is sent once.** A 5xx or a timeout on any write (an upload too) is
-  not retried, because it may have landed: the answer says `UNSURE:` and names
-  the read to check (`GET /v1/files` for an upload). Reads still retry 5xx and
-  timeouts, three attempts; a 401 is resent once with a fresh session, since
-  Stripe refused it before processing.
-- **Prepared, never sent**: `call "prepare"` fills business fields from reads
+  `ClearHealthInsightSuppressionMutation`) whose documents were written and
+  checked by hand against the Dashboard's schema, with the variables they may
+  send (an undeclared one is refused, enums are checked), the read that shows
+  the object after the send, and the mutation that undoes it. A listed mutation
+  sends that document, never a passed one; its card says "verified".
+- **Session routes are callable** (12 routes; calling one can sign the session
+  out, and the next call fetches a fresh one). Third-party endpoints are called
+  on their own host with no Stripe credentials: a host is third-party unless the
+  published spec names it as the operation's own server, and `files.stripe.com`
+  is the only one that does. Credentials go to the Dashboard and that one API
+  host, nowhere else. Scans skip both kinds. Every call's first line carries its
+  liveness; a 401 is resent once with a fresh session.
+- **Prepared, then sent by you**: `call "prepare"` fills business fields from reads
   that hold them by name, and a person's details only from the saved details,
   and only for the representative. It never fills bank details, terms acceptance,
   documents, refused values or risk reviews.
-- **A confirm must match its preview**: same route, same arguments, within ten
-  minutes, once.
 - **Where things are kept**: response bodies beside the session
   (`<session dir>/responses`, 0700/0600, the last 120); notes, pins and the
   per-route journal in `local/memory.json` (0600, gitignored, no bodies).
@@ -250,20 +275,21 @@ published spec 2026-11-18.endive.
 
 ## Tests
 
-`python3 -I agent-suite/tests/test_suite.py` — 69 deterministic tests: catalog
+`python3 -I agent-suite/tests/test_suite.py` — 61 deterministic tests: catalog
 shape, the catalog snapshot (a rebuild under a reader, a half-renamed build,
 eight threads reading at once), multipart encoding and its refusals (FIFO,
-empty, oversized, relative path; never resent on a 5xx or timeout), search
-filters, quarantine flags, write gates, mutation defusal, path params, liveness,
+empty, oversized, relative path; retried on a 5xx or timeout), search
+filters, session and third-party routes, writes sent when built, captured mutations, path params, liveness,
 semantic-search quality (the measured queries of 2026-12-12 locked as
 regressions). No wire, no session.
 
-`python3 -I agent-suite/tests/test_nav.py` — 79 more for the navigation layer:
+`python3 -I agent-suite/tests/test_nav.py` — 76 more for the navigation layer:
 the path/outline/grep/diff functions, memory (privacy, atomicity, four
-concurrent writers, corrupt-file recovery), the response store (eviction,
-single-use previews), every area, resource and all 5,219 route cards rendering
-inside their budgets, ranking floors on the query sets, the confirm-matches-
-preview rule (for uploads, the file's bytes too), links in both directions,
+concurrent writers, corrupt-file recovery), the response store (eviction),
+every area, resource and all 5,219 route cards rendering
+inside their budgets, ranking floors on the query sets, a write sent when
+called with every value (an upload to the files host, its bytes never
+kept), links in both directions,
 the history sources ranking, every route the handshake guide names existing,
 and a sweep that no tool output or stored file ever carries a
 credential. `python3 -I agent-suite/tests/nav_queries.py` prints the ranking
@@ -280,16 +306,16 @@ wins, sandbox answers refused), `save=` (formats, 0600, no clobber, the CSV
 formula guard), the store's byte cap, tool annotations and progress
 notifications, and one login wall per minute for concurrent refreshes.
 
-`python3 -I agent-suite/tests/test_fix.py` — 31 for fix instructions: every
+`python3 -I agent-suite/tests/test_fix.py` — 30 for fix instructions: every
 route a next step names exists (and a write step names a write), every
 published `disabled_reason` is explained, every rule the scanner has gets
 advice, a step never repeats the read its finding came from, error advice
 (a 400's parameter, a 403's permission, a 404's list, a gateway's missing
-`$variables`), and `prepare`: business values from reads, the confirm it
-prints sends exactly the preview, read-only leaves nothing confirmable, the
+`$variables`), and `prepare`: business values from reads, the call it
+prints sends exactly what it showed, the
 seven kinds of requirement it never fills, a business address never filling a
 person's, saved details only for the representative. Plus a 5xx write
-reported as unsure.
+shown as its status.
 
 `python3 -I agent-suite/tests/test_agent.py` — 33 from the agent's chair: what
 an agent met using the five verbs on a live account (handles, route
@@ -315,14 +341,14 @@ first login trusted then held to, finding the account without naming any,
 answer never answered, `find` served while a call waits on a login, rising
 progress, `logging/setLevel`). No browser, Keychain or Stripe is touched.
 
-`python3 -I agent-suite/tests/test_verified.py` — 20 for verified gateway
+`python3 -I agent-suite/tests/test_verified.py` — 16 for verified gateway
 mutations: the list against the catalog (one mutation per document, calling
 its own root field, declaring exactly its variables; the undo and the after
 read exist), variable checks (unknown, missing, enum, non-text refused), the
-builder (unlisted stays defused, a listed one sends only its own document, an
-unarmed send stopped by the interlock), the engine (read-only preview and a
-403 confirm, one send then a re-read, single use, no secret in any result, a
-gateway refusal reported as not ok), and the agents' `dry_run` → `confirm`.
+builder (unlisted uses its captured document, a listed one sends only its
+own), the engine (read first, one send then a re-read, no secret in any
+result, a gateway refusal reported as not ok, an unlisted mutation sendable
+as captured), and the agents' `dry_run` then a call that sends once.
 
 `_guard.py` is imported first by every test module: it unsets the `STRIKE_*`
 settings and swaps every browser reader, the Keychain, Stripe's login

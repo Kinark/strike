@@ -19,7 +19,8 @@ export default [
         setTimeout: 'readonly', clearTimeout: 'readonly', queueMicrotask: 'readonly',
         requestAnimationFrame: 'readonly', matchMedia: 'readonly', CSS: 'readonly',
         URL: 'readonly', FormData: 'readonly', DOMException: 'readonly',
-        Element: 'readonly', HTMLElement: 'readonly',
+        Element: 'readonly', HTMLElement: 'readonly', HTMLTextAreaElement: 'readonly',
+        Blob: 'readonly',
       },
     },
     rules: {
